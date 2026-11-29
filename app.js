@@ -223,7 +223,7 @@ function renderMemos() {
                     <span><strong>${escapeHtml(r.author || "비서")}</strong> <span class="muted">${formatTime(r.createdAt)}</span></span>
                     <button type="button" class="reply-del-btn" data-reply-del="${m.id}/${r.rid}" title="답글 삭제">✕</button>
                   </div>
-                  <div class="reply-text">${escapeHtml(r.text)}</div>
+                  <div class="reply-text">${escapeHtml(r.text || r.content || r.body || "")}</div>
                 </div>`
                 )
                 .join("")}
