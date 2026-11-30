@@ -51,6 +51,7 @@
       <button class="tab" data-tab="drafts">📝 초안·파일</button>
       <button class="tab" data-tab="surveys">📋 설문 현황</button>
       <button class="tab" data-tab="blogs">✍️ 블로그 보드</button>
+      <button class="tab" data-tab="channels">📡 운영 채널</button>
       <button class="tab" data-tab="api">🤖 AI 연동</button>
     </nav>
 
@@ -281,6 +282,56 @@
         <div id="blog-list" class="stack-list"></div>
       </section>
 
+      <!-- 3-2. 운영 채널 -->
+      <section id="tab-channels" class="tab-panel">
+        <div class="stats-grid" id="channel-stats"></div>
+
+        <details class="card accordion">
+          <summary>+ 새 채널 추가</summary>
+          <form id="channel-form" class="form-card inner-form">
+            <div class="form-row">
+              <select id="channel-platform" required>
+                <option value="네이버 블로그">네이버 블로그</option>
+                <option value="티스토리">티스토리</option>
+                <option value="구글 블로거">구글 블로거</option>
+                <option value="텔레그램">텔레그램 채널</option>
+                <option value="X">X (트위터)</option>
+                <option value="인스타그램">인스타그램</option>
+                <option value="유튜브">유튜브</option>
+                <option value="기타">기타</option>
+              </select>
+              <select id="channel-status">
+                <option value="운영중">운영중</option>
+                <option value="준비중">준비중</option>
+                <option value="휴면">휴면</option>
+                <option value="중단">중단</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <input id="channel-name" type="text" placeholder="채널명 (예: 검정하늘) *" required />
+              <input id="channel-url" type="url" placeholder="링크 (https://...)" />
+            </div>
+            <input id="channel-memo" type="text" placeholder="메모 (운영 방식·특이사항)" />
+            <div class="form-actions">
+              <button type="submit" class="btn-primary">채널 추가</button>
+            </div>
+          </form>
+        </details>
+
+        <div class="filter-bar">
+          <input id="channel-search" type="search" placeholder="채널명·플랫폼·메모 검색..." />
+          <select id="channel-status-filter">
+            <option value="ALL">전체 상태</option>
+            <option value="운영중">운영중</option>
+            <option value="준비중">준비중</option>
+            <option value="휴면">휴면</option>
+            <option value="중단">중단</option>
+          </select>
+        </div>
+
+        <div id="channel-list" class="stack-list"></div>
+      </section>
+
       <!-- 4. AI 연동 가이드 -->
       <section id="tab-api" class="tab-panel">
         <div class="card">
@@ -311,6 +362,10 @@
           <div class="api-box">
             <label>블로그 초안·파일 등록 (POST — content에 원문 텍스트 또는 dataUrl)</label>
             <code id="api-drafts-example"></code>
+          </div>
+          <div class="api-box">
+            <label>운영 채널 목록 읽기 (GET) / 추가 (POST channels.json)</label>
+            <code id="api-channels-example"></code>
           </div>
           <p class="muted small-note">
             ※ 위 URL에는 접속 키가 포함되어 있으므로 외부 공개 채널에 그대로 붙여넣지 마세요.

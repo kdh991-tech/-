@@ -24,6 +24,8 @@ let cachedImages = [];
 let cachedDrafts = [];
 let cachedSurveys = [];
 let cachedBlogs = [];
+let cachedChannels = [];
+let editingChannelId = null;
 
 const $ = (id) => document.getElementById(id);
 
@@ -45,6 +47,68 @@ async function deriveRoomKey(pin) {
     .join("")
     .slice(0, 32);
 }
+
+/** http/https만 허용 — javascript: 같은 위험한 링크 차단 */
+function safeHref(url) {
+  const u = String(url || "").trim();
+  if (!u) return "";
+  try {
+    const parsed = new URL(u);
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") return parsed.href;
+  } catch (err) {
+    return "";
+  }
+  return "";
+}
+
+/** 비DB가 비었을 때 채널 탭에 깔리는 기본 채널 (개인정보 미포함) */
+const DEFAULT_CHANNELS = [
+  {
+    key: "ch-naver-blog",
+    sortOrder: 1,
+    platform: "네이버 블로그",
+    name: "검정하늘",
+    url: "https://blog.naver.com/991kdh",
+    status: "운영중",
+    memo: "준최5 · 임시저장 후 대표님 발행 (하루 1편) · 애드포스트 검수 확인(12/04)",
+  },
+  {
+    key: "ch-tistory",
+    sortOrder: 2,
+    platform: "티스토리",
+    name: "도형 여행 노트",
+    url: "https://doh9101.tistory.com",
+    status: "운영중",
+    memo: "국내·해외 여행 · 임시저장 후 예약발행 · 애드센스 준비(12/05 체크)",
+  },
+  {
+    key: "ch-blogger",
+    sortOrder: 3,
+    platform: "구글 블로거",
+    name: "Circle Travel Diary",
+    url: "https://doh9101.blogspot.com",
+    status: "운영중",
+    memo: "영문 해외 타깃 · 구글 서치콘솔/빙 웹마스터 등록 완료 · 일일 예약발행",
+  },
+  {
+    key: "ch-telegram",
+    sortOrder: 4,
+    platform: "텔레그램",
+    name: "매일 1분 무인증 설문 모음",
+    url: "https://t.me/daily_pick12",
+    status: "운영중",
+    memo: "무인증 설문 · 0원 구매평 체험단 큐레이션 및 스타일씨 유입",
+  },
+  {
+    key: "ch-x",
+    sortOrder: 5,
+    platform: "X",
+    name: "@daram_do9",
+    url: "https://x.com/daram_do9",
+    status: "운영중",
+    memo: "140자 홍보 트윗 (링크는 답글 배치)",
+  },
+];
 
 function formatTime(ts) {
   if (!ts) return "";
@@ -104,6 +168,8 @@ function startSync() {
     `GET ${baseUrl}/images.json  (각 항목의 dataUrl을 base64 디코딩하여 파일 저장)`;
   $("api-drafts-example").textContent =
     `POST ${baseUrl}/drafts.json  {"author":"구구","platform":"티스토리","title":"제목","filename":"post.md","content":"본문...","status":"검수대기"}`;
+  $("api-channels-example").textContent =
+    `GET ${baseUrl}/channels.json  |  POST ${baseUrl}/channels.json  {"platform":"텔레그램","name":"채널명","url":"https://t.me/...","status":"운영중","memo":"메모"}`;
 
   // 1. 메모 실시간 구독
   unsubs.push(
@@ -159,6 +225,57 @@ function startSync() {
       renderBlogs();
     })
   );
+
+  // 4. 운영 채널 실시간 구독
+  unsubs.push(
+    onValue(roomRef("channels"), (snap) => {
+      const val = snap.val() || {};
+      cachedChannels = Object.entries(val)
+        .map(([id, item]) => ({ id, ...item }))
+        .sort(
+          (a, b) =>
+            (a.sortOrder || 999) - (b.sortOrder || 999) ||
+            (a.createdAt || 0) - (b.createdAt || 0)
+        );
+      renderChannels();
+    })
+  );
+
+  seedChannelsIfEmpty();
+}
+
+/**
+ * channels.json이 비었을 때만 기본 채널 5개를 1회 넣는다.
+ * 한 번 넣으면 meta/channelsSeeded 표시를 남겨, 이후 사용자가 지운 채널을 되살리지 않는다.
+ */
+async function seedChannelsIfEmpty() {
+  try {
+    const seededSnap = await get(roomRef("meta/channelsSeeded"));
+    if (seededSnap.exists()) return;
+    const chSnap = await get(roomRef("channels"));
+    const existing = chSnap.val() || {};
+    if (Object.keys(existing).length) {
+      await set(roomRef("meta/channelsSeeded"), Date.now());
+      return;
+    }
+    const now = Date.now();
+    const payload = {};
+    DEFAULT_CHANNELS.forEach((ch, i) => {
+      payload[ch.key] = {
+        sortOrder: ch.sortOrder,
+        platform: ch.platform,
+        name: ch.name,
+        url: ch.url,
+        status: ch.status,
+        memo: ch.memo,
+        createdAt: now + i,
+      };
+    });
+    await update(roomRef("channels"), payload);
+    await set(roomRef("meta/channelsSeeded"), now);
+  } catch (err) {
+    console.error("channel seed failed", err);
+  }
 }
 
 function renderMemos() {
@@ -550,6 +667,110 @@ function renderBlogs() {
     .join("");
 }
 
+function channelPillColor(status) {
+  if (status === "운영중") return "green";
+  if (status === "준비중") return "orange";
+  if (status === "중단") return "red";
+  return "blue";
+}
+
+const CHANNEL_STATUSES = ["운영중", "준비중", "휴면", "중단"];
+
+function renderChannels() {
+  const counts = {
+    운영중: cachedChannels.filter((c) => c.status === "운영중").length,
+    준비중: cachedChannels.filter((c) => c.status === "준비중").length,
+    휴면: cachedChannels.filter((c) => c.status === "휴면" || c.status === "중단").length,
+  };
+  $("channel-stats").innerHTML = `
+    <div class="stat-box"><div class="stat-num">${counts.운영중}</div><div class="stat-label">운영중</div></div>
+    <div class="stat-box"><div class="stat-num">${counts.준비중}</div><div class="stat-label">준비중</div></div>
+    <div class="stat-box"><div class="stat-num">${counts.휴면}</div><div class="stat-label">휴면·중단</div></div>
+    <div class="stat-box"><div class="stat-num">${cachedChannels.length}</div><div class="stat-label">전체</div></div>
+  `;
+
+  const q = $("channel-search").value.trim().toLowerCase();
+  const sf = $("channel-status-filter").value;
+  const filtered = cachedChannels.filter((c) => {
+    if (sf !== "ALL") {
+      if (sf === "휴면" ? !(c.status === "휴면" || c.status === "중단") : c.status !== sf) return false;
+    }
+    if (!q) return true;
+    return [c.name, c.platform, c.url, c.memo, c.status]
+      .filter(Boolean)
+      .some((v) => String(v).toLowerCase().includes(q));
+  });
+
+  const el = $("channel-list");
+  if (!filtered.length) {
+    el.innerHTML = `<div class="card muted">등록된 운영 채널이 없습니다. 위에서 채널을 추가해 보세요.</div>`;
+    return;
+  }
+
+  el.innerHTML = filtered
+    .map((c) => {
+      const isEditing = editingChannelId === c.id;
+      const href = safeHref(c.url);
+      return `
+    <div class="item-card channel-card">
+      <div class="item-head">
+        <div class="item-title">
+          <span class="pill">${escapeHtml(c.platform || "기타")}</span>
+          ${escapeHtml(c.name || "이름 없음")}
+        </div>
+        <span class="pill ${channelPillColor(c.status)}">${escapeHtml(c.status || "운영중")}</span>
+      </div>
+      ${
+        isEditing
+          ? `
+        <div class="channel-edit-box">
+          <div class="form-row">
+            <input id="channel-edit-platform-${c.id}" type="text" value="${escapeHtml(c.platform || "")}" placeholder="플랫폼" />
+            <select id="channel-edit-status-${c.id}">
+              ${CHANNEL_STATUSES.map(
+                (opt) => `<option value="${opt}" ${c.status === opt ? "selected" : ""}>${opt}</option>`
+              ).join("")}
+            </select>
+          </div>
+          <input id="channel-edit-name-${c.id}" type="text" value="${escapeHtml(c.name || "")}" placeholder="채널명" />
+          <input id="channel-edit-url-${c.id}" type="url" value="${escapeHtml(c.url || "")}" placeholder="링크 (https://...)" />
+          <input id="channel-edit-memo-${c.id}" type="text" value="${escapeHtml(c.memo || "")}" placeholder="메모 (운영 방식·특이사항)" />
+          <div class="memo-edit-actions">
+            <button type="button" class="btn-small" data-channel-cancel="${c.id}">취소</button>
+            <button type="button" class="btn-primary" style="padding:5px 12px;font-size:12px;" data-channel-save="${c.id}">저장</button>
+          </div>
+        </div>`
+          : `
+        <div class="item-meta channel-meta">
+          ${
+            href
+              ? `<a class="channel-link" href="${escapeHtml(href)}" target="_blank" rel="noopener">${escapeHtml(c.url)} ↗</a>`
+              : `<span class="muted">${c.url ? escapeHtml(c.url) + " (링크 형식 확인 필요)" : "링크 없음"}</span>`
+          }
+        </div>
+        ${c.memo ? `<div class="item-body muted">${escapeHtml(c.memo)}</div>` : ""}
+        <div class="item-foot">
+          <div>${
+            href
+              ? `<a class="btn-small btn-channel-open" href="${escapeHtml(href)}" target="_blank" rel="noopener">채널 열기 ↗</a>`
+              : ""
+          }</div>
+          <div class="item-actions">
+            <select class="status-select" data-channel-status="${c.id}">
+              ${CHANNEL_STATUSES.map(
+                (opt) => `<option value="${opt}" ${c.status === opt ? "selected" : ""}>${opt}</option>`
+              ).join("")}
+            </select>
+            <button type="button" class="btn-small" data-channel-edit="${c.id}">✏️ 수정</button>
+            <button type="button" class="btn-small btn-danger" data-channel-del="${c.id}">삭제</button>
+          </div>
+        </div>`
+      }
+    </div>`;
+    })
+    .join("");
+}
+
 // Event Listeners
 $("pin-form").addEventListener("submit", (e) => {
   e.preventDefault();
@@ -727,6 +948,23 @@ $("blog-form").addEventListener("submit", async (e) => {
   e.target.reset();
 });
 
+$("channel-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const name = $("channel-name").value.trim();
+  if (!name) return;
+  const maxSort = cachedChannels.reduce((mx, c) => Math.max(mx, c.sortOrder || 0), 0);
+  await push(roomRef("channels"), {
+    platform: $("channel-platform").value,
+    name,
+    url: $("channel-url").value.trim(),
+    status: $("channel-status").value,
+    memo: $("channel-memo").value.trim(),
+    sortOrder: maxSort + 1,
+    createdAt: Date.now(),
+  });
+  e.target.reset();
+});
+
 $("draft-search").addEventListener("input", renderDrafts);
 $("draft-platform-filter").addEventListener("change", renderDrafts);
 $("draft-status-filter").addEventListener("change", renderDrafts);
@@ -734,6 +972,8 @@ $("survey-search").addEventListener("input", renderSurveys);
 $("survey-filter").addEventListener("change", renderSurveys);
 $("blog-platform-filter").addEventListener("change", renderBlogs);
 $("blog-status-filter").addEventListener("change", renderBlogs);
+$("channel-search").addEventListener("input", renderChannels);
+$("channel-status-filter").addEventListener("change", renderChannels);
 
 document.addEventListener("click", async (e) => {
   const t = e.target;
@@ -822,6 +1062,27 @@ document.addEventListener("click", async (e) => {
     await remove(roomRef(`surveys/${t.dataset.surveyDel}`));
   } else if (t.dataset.blogDel) {
     await remove(roomRef(`blogs/${t.dataset.blogDel}`));
+  } else if (t.dataset.channelEdit) {
+    editingChannelId = t.dataset.channelEdit;
+    renderChannels();
+  } else if (t.dataset.channelCancel) {
+    editingChannelId = null;
+    renderChannels();
+  } else if (t.dataset.channelSave) {
+    const id = t.dataset.channelSave;
+    const name = $(`channel-edit-name-${id}`).value.trim();
+    if (!name) return;
+    await update(roomRef(`channels/${id}`), {
+      platform: $(`channel-edit-platform-${id}`).value.trim() || "기타",
+      status: $(`channel-edit-status-${id}`).value,
+      name,
+      url: $(`channel-edit-url-${id}`).value.trim(),
+      memo: $(`channel-edit-memo-${id}`).value.trim(),
+      updatedAt: Date.now(),
+    });
+    editingChannelId = null;
+  } else if (t.dataset.channelDel) {
+    await remove(roomRef(`channels/${t.dataset.channelDel}`));
   } else if (t.dataset.copy) {
     const text = $(t.dataset.copy).textContent;
     await navigator.clipboard.writeText(text);
@@ -838,6 +1099,11 @@ document.addEventListener("change", async (e) => {
     await update(roomRef(`blogs/${t.dataset.blogStatus}`), { status: t.value });
   } else if (t.dataset.draftStatus) {
     await update(roomRef(`drafts/${t.dataset.draftStatus}`), { status: t.value });
+  } else if (t.dataset.channelStatus) {
+    await update(roomRef(`channels/${t.dataset.channelStatus}`), {
+      status: t.value,
+      updatedAt: Date.now(),
+    });
   }
 });
 
