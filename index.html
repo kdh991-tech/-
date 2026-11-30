@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>도형 비서실</title>
-  <link rel="stylesheet" href="style.css?v=20261130a" />
+  <link rel="stylesheet" href="style.css?v=20261130b" />
 </head>
 <body>
   <!-- PIN 잠금 화면 -->
@@ -47,8 +47,10 @@
 
     <nav class="tabs">
       <button class="tab active" data-tab="memos">💬 공유 메모</button>
+      <button class="tab" data-tab="saved">📌 저장 메모</button>
       <button class="tab" data-tab="images">🖼️ 이미지</button>
       <button class="tab" data-tab="drafts">📝 초안·파일</button>
+      <button class="tab" data-tab="files">📁 자료실</button>
       <button class="tab" data-tab="surveys">📋 설문 현황</button>
       <button class="tab" data-tab="blogs">✍️ 블로그 보드</button>
       <button class="tab" data-tab="channels">📡 운영 채널</button>
@@ -62,6 +64,7 @@
           <span class="notice-title">📌 매시 체크</span>
           <span class="notice-line">비글 10분 · 피구 20분 · 꼬붕 30분 · 구구 50분 | 쿠링·키루루 직접 지시</span>
         </div>
+        <p class="muted small-note memo-purge-note" id="memo-purge-note">🗑️ 30일 지난 메모는 자동 삭제됩니다. 중요한 메모는 <strong>⭐ 저장</strong>을 눌러 보관하세요. (📌 저장 메모 탭에서 모아 보기)</p>
         <form id="memo-form" class="card form-card">
           <div class="form-row">
             <select id="memo-author" required>
@@ -86,6 +89,18 @@
           </div>
         </form>
         <div id="memo-list" class="stack-list"></div>
+      </section>
+
+      <!-- 1-1b. 저장(보관) 메모 -->
+      <section id="tab-saved" class="tab-panel">
+        <div class="notice-banner">
+          <span class="notice-title">📌 저장 메모</span>
+          <span class="notice-line">⭐ 저장한 메모는 30일이 지나도 자동 삭제되지 않습니다.</span>
+        </div>
+        <div class="filter-bar">
+          <input id="saved-search" type="search" placeholder="저장한 메모 검색 (작성자·내용)..." />
+        </div>
+        <div id="saved-memo-list" class="stack-list"></div>
       </section>
 
       <!-- 1-2. 이미지 공유함 -->
@@ -164,6 +179,41 @@
         </div>
 
         <div id="draft-list" class="stack-list"></div>
+      </section>
+
+      <!-- 1-4. 자료실 (파일 업로드/다운로드) -->
+      <section id="tab-files" class="tab-panel">
+        <details class="card accordion" open>
+          <summary>+ 파일 올리기 (xlsx · csv · pdf · txt 등, 파일당 3MB 이하)</summary>
+          <form id="file-form" class="form-card inner-form">
+            <div class="form-row">
+              <select id="file-author" required>
+                <option value="도형님" selected>👤 도형님</option>
+                <option value="피구">📱 피구 (대리)</option>
+                <option value="비글">🐶 비글 (실장)</option>
+                <option value="키루루">🔑 키루루 (사원)</option>
+                <option value="쿠링">🔔 쿠링 (사원)</option>
+                <option value="구구">🕊️ 구구 (인턴)</option>
+                <option value="꼬붕">🐣 꼬붕 (인턴)</option>
+              </select>
+              <input id="file-title" type="text" placeholder="자료 제목 (비우면 파일명 사용)" />
+            </div>
+            <input id="file-file" type="file" accept=".xlsx,.xls,.xlsm,.csv,.pdf,.txt,.md,.json,.doc,.docx,.ppt,.pptx,.hwp,.hwpx,.zip,.png,.jpg,.jpeg" multiple required />
+            <p class="muted small-note">※ 파일당 3MB 이하만 올릴 수 있습니다. 큰 파일은 압축하거나 나눠서 올려 주세요.</p>
+            <div class="form-actions">
+              <span id="file-upload-status" class="muted" style="margin-right:auto;"></span>
+              <button type="submit" id="file-submit-btn" class="btn-primary">자료실에 올리기</button>
+            </div>
+          </form>
+        </details>
+
+        <div class="stats-grid" id="file-stats"></div>
+
+        <div class="filter-bar">
+          <input id="file-search" type="search" placeholder="자료 제목·파일명·올린 사람 검색..." />
+        </div>
+
+        <div id="file-list" class="stack-list"></div>
       </section>
 
       <!-- 2. 설문 현황판 -->
@@ -364,6 +414,14 @@
             <code id="api-drafts-example"></code>
           </div>
           <div class="api-box">
+            <label>자료실 파일 목록 읽기 (GET — dataUrl base64 디코딩) / 업로드 (POST files.json)</label>
+            <code id="api-files-example"></code>
+          </div>
+          <div class="api-box">
+            <label>공유 메모 보관(⭐ 저장) 지정 (PATCH)</label>
+            <code id="api-saved-example"></code>
+          </div>
+          <div class="api-box">
             <label>운영 채널 목록 읽기 (GET) / 추가 (POST channels.json)</label>
             <code id="api-channels-example"></code>
           </div>
@@ -375,6 +433,6 @@
     </main>
   </div>
 
-  <script type="module" src="app.js?v=20261130a"></script>
+  <script type="module" src="app.js?v=20261130b"></script>
 </body>
 </html>

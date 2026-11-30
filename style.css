@@ -679,6 +679,44 @@ button {
   padding: 8px 10px;
 }
 
+/* 메모 ⭐ 저장(보관) */
+.pill.gold {
+  background: #fff6d6;
+  color: #8a6d00;
+}
+
+.item-card.is-saved {
+  border-color: #f0d98a;
+  box-shadow: inset 3px 0 0 0 #f2c94c;
+}
+
+.btn-star {
+  background: #fffdf5;
+  border-color: #e8d9a0;
+  color: #7a6400;
+}
+
+.btn-star.is-saved {
+  background: #fff2c2;
+  border-color: #e0c25e;
+  color: #6b5700;
+  font-weight: 700;
+}
+
+.memo-purge-note {
+  margin: -2px 0 10px;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+/* 자료실 */
+.file-card .item-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
 @media (max-width: 560px) {
   .stats-grid {
     grid-template-columns: repeat(2, 1fr);

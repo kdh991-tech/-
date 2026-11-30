@@ -25,7 +25,19 @@ let cachedDrafts = [];
 let cachedSurveys = [];
 let cachedBlogs = [];
 let cachedChannels = [];
+let cachedFiles = [];
 let editingChannelId = null;
+
+/** 공유 메모 자동 삭제 기준: 30일 */
+const MEMO_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+/**
+ * 자동 삭제 기능 도입 시각 — 이 시각 이전에 등록된 메모는 자동 삭제 대상에서 제외한다.
+ * (기능을 처음 켜는 순간 기존 기록이 한꺼번에 지워지는 것을 막기 위함)
+ */
+const AUTO_PURGE_STARTED_AT = Date.parse("2026-12-01T00:00:00+09:00");
+let purgeChecked = false;
+/** 자료실 파일 1개 최대 용량: 3MB */
+const FILE_LIMIT_BYTES = 3 * 1024 * 1024;
 
 const $ = (id) => document.getElementById(id);
 
@@ -170,6 +182,13 @@ function startSync() {
     `POST ${baseUrl}/drafts.json  {"author":"구구","platform":"티스토리","title":"제목","filename":"post.md","content":"본문...","status":"검수대기"}`;
   $("api-channels-example").textContent =
     `GET ${baseUrl}/channels.json  |  POST ${baseUrl}/channels.json  {"platform":"텔레그램","name":"채널명","url":"https://t.me/...","status":"운영중","memo":"메모"}`;
+  const filesExample = $("api-files-example");
+  if (filesExample)
+    filesExample.textContent =
+      `GET ${baseUrl}/files.json  |  POST ${baseUrl}/files.json  {"title":"버티컬매체 조사","filename":"vertical.xlsx","author":"피구","sizeKB":120,"uploadedAt":1764450000000,"dataUrl":"data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,..."}`;
+  const savedExample = $("api-saved-example");
+  if (savedExample)
+    savedExample.textContent = `PATCH ${baseUrl}/memos/<메모ID>.json  {"saved":true}  (보관 해제는 false)`;
 
   // 1. 메모 실시간 구독
   unsubs.push(
@@ -179,6 +198,8 @@ function startSync() {
         .map(([id, item]) => ({ id, ...item }))
         .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
       renderMemos();
+      // 30일 지난 메모(⭐ 저장된 메모 제외) 자동 정리
+      purgeOldMemos(cachedMemos);
     })
   );
 
@@ -201,6 +222,17 @@ function startSync() {
         .map(([id, item]) => ({ id, ...item }))
         .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
       renderDrafts();
+    })
+  );
+
+  // 1-3-2. 자료실 파일 실시간 구독
+  unsubs.push(
+    onValue(roomRef("files"), (snap) => {
+      const val = snap.val() || {};
+      cachedFiles = Object.entries(val)
+        .map(([id, item]) => ({ id, ...item }))
+        .sort((a, b) => (b.uploadedAt || b.createdAt || 0) - (a.uploadedAt || a.createdAt || 0));
+      renderFiles();
     })
   );
 
@@ -278,24 +310,19 @@ async function seedChannelsIfEmpty() {
   }
 }
 
-function renderMemos() {
-  const el = $("memo-list");
-  if (!cachedMemos.length) {
-    el.innerHTML = `<div class="card muted">아직 등록된 메모가 없어요. 첫 메모를 남겨보세요!</div>`;
-    return;
-  }
-  el.innerHTML = cachedMemos
-    .map((m) => {
+function memoCardHtml(m) {
       const isEditing = editingMemoId === m.id;
       const isReplying = replyingMemoId === m.id;
+      const saved = m.saved === true;
       const replies = Object.entries(m.replies || {})
         .map(([rid, r]) => ({ rid, ...r }))
         .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
       return `
-    <div class="item-card ${m.done ? "is-done" : ""}">
+    <div class="item-card ${m.done ? "is-done" : ""} ${saved ? "is-saved" : ""}">
       <div class="item-head">
         <div>
           <span class="pill ${m.tag === "지시" ? "orange" : m.tag === "보고" ? "green" : "blue"}">${escapeHtml(m.tag || "전달")}</span>
+          ${saved ? `<span class="pill gold">⭐ 보관</span>` : ""}
           <strong>${escapeHtml(m.author || "비서")}</strong>
         </div>
         <span class="muted">${formatTime(m.createdAt)}${m.updatedAt ? " (수정됨)" : ""}</span>
@@ -304,12 +331,12 @@ function renderMemos() {
         isEditing
           ? `
         <div class="memo-edit-box">
-          <select id="memo-edit-tag-${m.id}">
+          <select data-edit-tag>
             ${["전달", "지시", "보고", "아이디어"]
               .map((tag) => `<option value="${tag}" ${m.tag === tag ? "selected" : ""}>${tag}</option>`)
               .join("")}
           </select>
-          <textarea id="memo-edit-text-${m.id}" rows="3">${escapeHtml(m.text)}</textarea>
+          <textarea data-edit-text rows="3">${escapeHtml(m.text)}</textarea>
           <div class="memo-edit-actions">
             <button type="button" class="btn-small" data-memo-cancel="${m.id}">취소</button>
             <button type="button" class="btn-primary" style="padding:5px 12px;font-size:12px;" data-memo-save="${m.id}">저장</button>
@@ -320,6 +347,9 @@ function renderMemos() {
         <div class="item-foot">
           <span></span>
           <div class="item-actions">
+            <button class="btn-small btn-star ${saved ? "is-saved" : ""}" data-memo-save-toggle="${m.id}" title="중요 메모는 30일 자동 삭제에서 제외됩니다">
+              ${saved ? "⭐ 저장됨" : "⭐ 저장"}
+            </button>
             <button class="btn-small" data-reply-open="${m.id}">💬 답글${replies.length ? ` (${replies.length})` : ""}</button>
             <button class="btn-small" data-memo-edit="${m.id}">✏️ 수정</button>
             <button class="btn-small" data-memo-toggle="${m.id}" data-done="${Boolean(m.done)}">
@@ -351,7 +381,7 @@ function renderMemos() {
         isReplying
           ? `<div class="reply-form-box">
               <div class="reply-form-row">
-                <select id="reply-author-${m.id}">
+                <select data-reply-author>
                   <option value="도형님" selected>👤 도형님</option>
                   <option value="비글">🐶 비글 (실장)</option>
                   <option value="피구">📱 피구 (대리)</option>
@@ -360,7 +390,7 @@ function renderMemos() {
                   <option value="구구">🕊️ 구구 (인턴)</option>
                   <option value="꼬붕">🐣 꼬붕 (인턴)</option>
                 </select>
-                <input id="reply-text-${m.id}" type="text" placeholder="답글을 입력하세요..." />
+                <input data-reply-text type="text" placeholder="답글을 입력하세요..." />
               </div>
               <div class="memo-edit-actions">
                 <button type="button" class="btn-small" data-reply-cancel="${m.id}">취소</button>
@@ -370,8 +400,64 @@ function renderMemos() {
           : ""
       }
     </div>`;
-    })
-    .join("");
+}
+
+function renderMemoList(el, list, emptyMsg) {
+  if (!el) return;
+  if (!list.length) {
+    el.innerHTML = `<div class="card muted">${emptyMsg}</div>`;
+    return;
+  }
+  el.innerHTML = list.map((m) => memoCardHtml(m)).join("");
+}
+
+function renderMemos() {
+  renderMemoList($("memo-list"), cachedMemos, "아직 등록된 메모가 없어요. 첫 메모를 남겨보세요!");
+  const savedEl = $("saved-memo-list");
+  if (!savedEl) return;
+  const q = ($("saved-search").value || "").trim().toLowerCase();
+  const savedList = cachedMemos
+    .filter((m) => m.saved === true)
+    .filter((m) =>
+      !q
+        ? true
+        : [m.author, m.text, m.tag]
+            .filter(Boolean)
+            .some((v) => String(v).toLowerCase().includes(q))
+    );
+  renderMemoList(
+    savedEl,
+    savedList,
+    "아직 ⭐ 저장한 메모가 없어요. 공유 메모에서 중요한 메모의 ⭐ 저장을 눌러 보관하세요."
+  );
+}
+
+/** 30일 지난 메모 자동 삭제 — saved === true 인 메모는 절대 삭제하지 않는다 */
+async function purgeOldMemos(list) {
+  if (purgeChecked) return;
+  purgeChecked = true;
+  const now = Date.now();
+  const targets = list.filter((m) => {
+    const createdAt = Number(m.createdAt || 0);
+    if (m.saved === true) return false;
+    // 기능 도입 이전에 쌓인 기존 기록은 자동 삭제 대상에서 제외 (오래된 연도 오기입 데이터 보호)
+    if (!createdAt || createdAt < AUTO_PURGE_STARTED_AT) return false;
+    return now - createdAt > MEMO_TTL_MS;
+  });
+  if (!targets.length) return;
+  let removed = 0;
+  for (const m of targets) {
+    try {
+      await remove(roomRef(`memos/${m.id}`));
+      removed += 1;
+    } catch (err) {
+      console.error("memo auto purge failed", m.id, err);
+    }
+  }
+  const note = $("memo-purge-note");
+  if (note && removed) {
+    note.textContent = `🗑️ 30일 지난 메모 ${removed}건을 자동 정리했습니다. (⭐ 저장한 메모는 보관 유지)`;
+  }
 }
 
 function renderImages() {
@@ -516,6 +602,73 @@ function renderDrafts() {
     </div>`;
     })
     .join("");
+}
+
+function renderFiles() {
+  const fileStats = $("file-stats");
+  if (fileStats) {
+    const totalKB = cachedFiles.reduce((sum, f) => sum + (Number(f.sizeKB) || 0), 0);
+    fileStats.innerHTML = `
+    <div class="stat-box"><div class="stat-num">${cachedFiles.length}</div><div class="stat-label">자료 수</div></div>
+    <div class="stat-box"><div class="stat-num">${totalKB.toLocaleString()}</div><div class="stat-label">용량(KB)</div></div>
+  `;
+  }
+
+  const el = $("file-list");
+  if (!el) return;
+  const q = ($("file-search").value || "").trim().toLowerCase();
+  const filtered = cachedFiles.filter((f) => {
+    if (!q) return true;
+    return [f.title, f.filename, f.author]
+      .filter(Boolean)
+      .some((v) => String(v).toLowerCase().includes(q));
+  });
+
+  if (!filtered.length) {
+    el.innerHTML = `<div class="card muted">자료실이 비었습니다. 엑셀·CSV·PDF 파일을 올려 비서들과 공유해 보세요.</div>`;
+    return;
+  }
+
+  el.innerHTML = filtered
+    .map(
+      (f) => `
+    <div class="item-card file-card">
+      <div class="item-head">
+        <div class="item-title">
+          <span class="pill">${escapeHtml(fileExtLabel(f.filename))}</span>
+          ${escapeHtml(f.title || f.filename || "제목 없음")}
+        </div>
+        <span class="muted">${formatTime(f.uploadedAt || f.createdAt)}</span>
+      </div>
+      <div class="item-meta">
+        <span class="draft-file-badge">📄 ${escapeHtml(f.filename || "file")}${f.sizeKB ? ` (${f.sizeKB}KB)` : ""}</span>
+        <span>· 올린 사람 ${escapeHtml(f.author || "비서")}</span>
+      </div>
+      <div class="item-foot">
+        <div class="item-actions">
+          ${
+            safeDataUrl(f.dataUrl)
+              ? `<a class="btn-small btn-download" href="${safeDataUrl(f.dataUrl)}" download="${escapeHtml(f.filename || `file_${f.id}`)}"">⬇️ 다운로드</a>`
+              : `<span class="muted">파일 데이터 없음</span>`
+          }
+        </div>
+        <div class="item-actions">
+          <button type="button" class="btn-small btn-danger" data-file-del="${f.id}">삭제</button>
+        </div>
+      </div>
+    </div>`
+    )
+    .join("");
+}
+
+function fileExtLabel(filename) {
+  const m = String(filename || "").match(/\.([a-z0-9]+)$/i);
+  return m ? m[1].toUpperCase() : "FILE";
+}
+
+function safeDataUrl(url) {
+  const u = String(url || "");
+  return /^data:[a-z0-9.+/-]+;base64,/i.test(u) || /^data:text\//i.test(u) ? u : "";
 }
 
 function isTextDraftFile(file) {
@@ -797,6 +950,7 @@ $("memo-form").addEventListener("submit", async (e) => {
     tag: $("memo-tag").value,
     text,
     done: false,
+    saved: false,
     createdAt: Date.now(),
   });
   $("memo-text").value = "";
@@ -965,6 +1119,64 @@ $("channel-form").addEventListener("submit", async (e) => {
   e.target.reset();
 });
 
+$("file-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const files = Array.from($("file-file").files || []);
+  const statusEl = $("file-upload-status");
+  const btn = $("file-submit-btn");
+  if (!files.length) {
+    statusEl.textContent = "파일을 선택해 주세요.";
+    return;
+  }
+  const author = $("file-author").value;
+  const titleInput = $("file-title").value.trim();
+
+  btn.disabled = true;
+  let uploaded = 0;
+  const errors = [];
+  try {
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i];
+      statusEl.textContent = `올리는 중... (${i + 1}/${files.length})`;
+      if (file.size > FILE_LIMIT_BYTES) {
+        errors.push(`${file.name}: 3MB 초과`);
+        continue;
+      }
+      const dataUrl = await readFileAsDataUrl(file);
+      const baseTitle = titleInput
+        ? files.length > 1
+          ? `${titleInput} (${i + 1}/${files.length})`
+          : titleInput
+        : file.name;
+      await push(roomRef("files"), {
+        title: baseTitle,
+        filename: file.name,
+        author,
+        mimeType: file.type || "application/octet-stream",
+        sizeKB: Math.max(1, Math.round(file.size / 1024)),
+        uploadedAt: Date.now() + i,
+        dataUrl,
+      });
+      uploaded += 1;
+    }
+    $("file-file").value = "";
+    $("file-title").value = "";
+    statusEl.textContent = errors.length
+      ? `${uploaded}건 완료 / 실패 ${errors.length}건 (${errors.join(", ")})`
+      : `${uploaded}건 업로드 완료!`;
+    setTimeout(() => {
+      statusEl.textContent = "";
+    }, 4000);
+  } catch (err) {
+    console.error(err);
+    statusEl.textContent = "파일 업로드에 실패했습니다.";
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+$("saved-search").addEventListener("input", renderMemos);
+$("file-search").addEventListener("input", renderFiles);
 $("draft-search").addEventListener("input", renderDrafts);
 $("draft-platform-filter").addEventListener("change", renderDrafts);
 $("draft-status-filter").addEventListener("change", renderDrafts);
@@ -998,15 +1210,19 @@ document.addEventListener("click", async (e) => {
     renderMemos();
   } else if (t.dataset.replySave) {
     const id = t.dataset.replySave;
-    const text = $(`reply-text-${id}`).value.trim();
-    const author = $(`reply-author-${id}`).value;
+    const card = t.closest(".item-card");
+    const textInput = card ? card.querySelector("[data-reply-text]") : null;
+    const authorSelect = card ? card.querySelector("[data-reply-author]") : null;
+    const text = textInput ? textInput.value.trim() : "";
+    const author = authorSelect ? authorSelect.value : "도형님";
     if (!text) return;
+    replyingMemoId = null;
+    renderMemos();
     await push(roomRef(`memos/${id}/replies`), {
       author,
       text,
       createdAt: Date.now(),
     });
-    replyingMemoId = null;
   } else if (t.dataset.replyDel) {
     await remove(roomRef(`memos/${t.dataset.replyDel}`));
   } else if (t.dataset.memoEdit) {
@@ -1017,15 +1233,24 @@ document.addEventListener("click", async (e) => {
     renderMemos();
   } else if (t.dataset.memoSave) {
     const id = t.dataset.memoSave;
-    const newText = $(`memo-edit-text-${id}`).value.trim();
-    const newTag = $(`memo-edit-tag-${id}`).value;
+    const card = t.closest(".item-card");
+    const textEl = card ? card.querySelector("[data-edit-text]") : null;
+    const tagEl = card ? card.querySelector("[data-edit-tag]") : null;
+    const newText = textEl ? textEl.value.trim() : "";
+    const newTag = tagEl ? tagEl.value : "전달";
     if (!newText) return;
+    editingMemoId = null;
+    renderMemos();
     await update(roomRef(`memos/${id}`), {
       tag: newTag,
       text: newText,
       updatedAt: Date.now(),
     });
-    editingMemoId = null;
+  } else if (t.dataset.memoSaveToggle) {
+    const id = t.dataset.memoSaveToggle;
+    const memo = cachedMemos.find((item) => item.id === id);
+    const next = !(memo && memo.saved === true);
+    await update(roomRef(`memos/${id}`), { saved: next });
   } else if (t.dataset.memoToggle) {
     const done = t.dataset.done === "true";
     await update(roomRef(`memos/${t.dataset.memoToggle}`), { done: !done });
@@ -1058,6 +1283,12 @@ document.addEventListener("click", async (e) => {
     }
   } else if (t.dataset.draftDel) {
     await remove(roomRef(`drafts/${t.dataset.draftDel}`));
+  } else if (t.dataset.fileDel) {
+    const target = cachedFiles.find((item) => item.id === t.dataset.fileDel);
+    const label = target ? target.title || target.filename : "이 파일";
+    if (window.confirm(`'${label}' 자료를 삭제할까요?`)) {
+      await remove(roomRef(`files/${t.dataset.fileDel}`));
+    }
   } else if (t.dataset.surveyDel) {
     await remove(roomRef(`surveys/${t.dataset.surveyDel}`));
   } else if (t.dataset.blogDel) {
