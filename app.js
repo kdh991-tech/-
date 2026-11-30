@@ -1081,6 +1081,7 @@ document.addEventListener("click", async (e) => {
       updatedAt: Date.now(),
     });
     editingChannelId = null;
+    renderChannels();
   } else if (t.dataset.channelDel) {
     await remove(roomRef(`channels/${t.dataset.channelDel}`));
   } else if (t.dataset.copy) {
