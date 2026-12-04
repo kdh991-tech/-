@@ -389,6 +389,7 @@ function memoCardHtml(m) {
                   <option value="쿠링">🔔 쿠링 (사원)</option>
                   <option value="구구">🕊️ 구구 (인턴)</option>
                   <option value="꼬붕">🐣 꼬붕 (인턴)</option>
+                  <option value="둥둥">🐥 둥둥 (인턴)</option>
                 </select>
                 <input data-reply-text type="text" placeholder="답글을 입력하세요..." />
               </div>
