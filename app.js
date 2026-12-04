@@ -690,17 +690,26 @@ function readFileAsDataUrl(file) {
 function surveyPillColor(status) {
   if (status === "당첨") return "green";
   if (status === "진행중") return "blue";
-  if (status === "발표대기") return "orange";
-  if (status === "미당첨" || status === "마감") return "red";
+  if (status === "발표대기" || status === "응모완료" || status === "제출완료") return "orange";
+  if (status === "미당첨" || status === "마감" || status === "종료") return "red";
   return "";
+}
+
+function normSurveyStatus(status) {
+  if (status === "응모완료" || status === "제출완료") return "발표대기";
+  if (status === "종료") return "마감";
+  return status || "진행중";
 }
 
 function renderSurveys() {
   const counts = {
-    진행중: cachedSurveys.filter((s) => s.status === "진행중").length,
-    발표대기: cachedSurveys.filter((s) => s.status === "발표대기").length,
-    당첨: cachedSurveys.filter((s) => s.status === "당첨").length,
-    종료: cachedSurveys.filter((s) => s.status === "미당첨" || s.status === "마감").length,
+    진행중: cachedSurveys.filter((s) => normSurveyStatus(s.status) === "진행중").length,
+    발표대기: cachedSurveys.filter((s) => normSurveyStatus(s.status) === "발표대기").length,
+    당첨: cachedSurveys.filter((s) => normSurveyStatus(s.status) === "당첨").length,
+    종료: cachedSurveys.filter((s) => {
+      const st = normSurveyStatus(s.status);
+      return st === "미당첨" || st === "마감";
+    }).length,
   };
   $("survey-stats").innerHTML = `
     <div class="stat-box"><div class="stat-num">${counts.진행중}</div><div class="stat-label">진행중</div></div>
@@ -712,9 +721,10 @@ function renderSurveys() {
   const q = $("survey-search").value.trim().toLowerCase();
   const f = $("survey-filter").value;
   const filtered = cachedSurveys.filter((s) => {
-    if (f !== "ALL" && s.status !== f) return false;
+    const st = normSurveyStatus(s.status);
+    if (f !== "ALL" && st !== f && s.status !== f) return false;
     if (!q) return true;
-    return [s.no, s.title, s.prize, s.note, s.owner]
+    return [s.no, s.num ? "#" + s.num : "", s.org, s.title, s.prize, s.reward, s.note, s.owner]
       .filter(Boolean)
       .some((v) => String(v).toLowerCase().includes(q));
   });
@@ -729,11 +739,11 @@ function renderSurveys() {
       (s) => `
     <div class="item-card">
       <div class="item-head">
-        <div class="item-title">${s.no ? `<span class="muted">${escapeHtml(s.no)}</span> ` : ""}${escapeHtml(s.title)}</div>
+        <div class="item-title">${s.no || s.num ? `<span class="muted">${escapeHtml(s.no || ("#" + s.num))}</span> ` : ""}${escapeHtml(s.org ? s.org + " · " + (s.title || "") : (s.title || ""))}</div>
         <span class="pill ${surveyPillColor(s.status)}">${escapeHtml(s.status || "진행중")}</span>
       </div>
       <div class="item-meta">
-        ${s.prize ? `<span>🎁 ${escapeHtml(s.prize)}</span>` : ""}
+        ${s.prize || s.reward ? `<span>🎁 ${escapeHtml(s.prize || s.reward)}</span>` : ""}
         ${s.deadline ? `<span>· 마감 ${escapeHtml(s.deadline)}</span>` : ""}
         ${s.announce ? `<span>· 발표 ${escapeHtml(s.announce)}</span>` : ""}
         ${s.owner ? `<span>· 담당 ${escapeHtml(s.owner)}</span>` : ""}
