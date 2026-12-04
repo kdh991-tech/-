@@ -240,9 +240,14 @@ function startSync() {
   unsubs.push(
     onValue(roomRef("surveys"), (snap) => {
       const val = snap.val() || {};
+      const extractNum = (item) => {
+        if (typeof item.num === "number") return item.num;
+        const m = String(item.no || item.title || "").match(/#?(\d+)/);
+        return m ? Number(m[1]) : 0;
+      };
       cachedSurveys = Object.entries(val)
         .map(([id, item]) => ({ id, ...item }))
-        .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+        .sort((a, b) => (extractNum(b) - extractNum(a)) || ((b.createdAt || 0) - (a.createdAt || 0)));
       renderSurveys();
     })
   );
@@ -698,7 +703,7 @@ function surveyPillColor(status) {
 function normSurveyStatus(status) {
   if (status === "응모완료" || status === "제출완료") return "발표대기";
   if (status === "종료") return "마감";
-  return status || "진행중";
+  return status || "발표대기";
 }
 
 function renderSurveys() {
@@ -753,8 +758,8 @@ function renderSurveys() {
         <div>${s.url ? `<a href="${escapeHtml(s.url)}" target="_blank" rel="noopener">링크 열기 ↗</a>` : ""}</div>
         <div class="item-actions">
           <select class="status-select" data-survey-status="${s.id}">
-            ${["진행중", "발표대기", "당첨", "미당첨", "마감"]
-              .map((opt) => `<option value="${opt}" ${s.status === opt ? "selected" : ""}>${opt}</option>`)
+            ${["발표대기", "당첨", "미당첨", "마감"]
+              .map((opt) => `<option value="${opt}" ${normSurveyStatus(s.status) === opt ? "selected" : ""}>${opt}</option>`)
               .join("")}
           </select>
           <button class="btn-small btn-danger" data-survey-del="${s.id}">삭제</button>
