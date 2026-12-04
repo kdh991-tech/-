@@ -703,7 +703,7 @@ function normSurveyStatus(status) {
 
 function renderSurveys() {
   const counts = {
-    진행중: cachedSurveys.filter((s) => normSurveyStatus(s.status) === "진행중").length,
+    전체: cachedSurveys.length,
     발표대기: cachedSurveys.filter((s) => normSurveyStatus(s.status) === "발표대기").length,
     당첨: cachedSurveys.filter((s) => normSurveyStatus(s.status) === "당첨").length,
     종료: cachedSurveys.filter((s) => {
@@ -712,7 +712,7 @@ function renderSurveys() {
     }).length,
   };
   $("survey-stats").innerHTML = `
-    <div class="stat-box"><div class="stat-num">${counts.진행중}</div><div class="stat-label">진행중</div></div>
+    <div class="stat-box"><div class="stat-num">${counts.전체}</div><div class="stat-label">총 응모</div></div>
     <div class="stat-box"><div class="stat-num">${counts.발표대기}</div><div class="stat-label">발표대기</div></div>
     <div class="stat-box"><div class="stat-num">${counts.당첨}</div><div class="stat-label">당첨 🎉</div></div>
     <div class="stat-box"><div class="stat-num">${counts.종료}</div><div class="stat-label">마감/미당첨</div></div>
