@@ -52,6 +52,7 @@
       <button class="tab" data-tab="drafts">📝 초안·파일</button>
       <button class="tab" data-tab="files">📁 자료실</button>
       <button class="tab" data-tab="surveys">📋 설문 현황</button>
+      <button class="tab" data-tab="revenues">💰 수익 집계</button>
       <button class="tab" data-tab="blogs">✍️ 블로그 보드</button>
       <button class="tab" data-tab="channels">📡 운영 채널</button>
       <button class="tab" data-tab="api">🤖 AI 연동</button>
@@ -388,6 +389,69 @@
         <div id="channel-list" class="stack-list"></div>
       </section>
 
+      <!-- 3-3. 수익 집계 -->
+      <section id="tab-revenues" class="tab-panel">
+        <div class="stats-grid" id="revenue-stats"></div>
+
+        <details class="card accordion">
+          <summary>+ 수익 내역 추가</summary>
+          <form id="revenue-form" class="form-card inner-form">
+            <div class="form-row">
+              <input id="revenue-date" type="date" required />
+              <select id="revenue-category" required>
+                <option value="설문 당첨">🎁 설문 당첨</option>
+                <option value="스타일씨 캐시">🛍️ 스타일씨 캐시</option>
+                <option value="블로그·애드센스">✍️ 블로그·애드센스</option>
+                <option value="기타">💡 기타</option>
+              </select>
+              <select id="revenue-status">
+                <option value="현금화완료">현금화완료</option>
+                <option value="보유중">보유중</option>
+                <option value="정산대기">정산대기</option>
+              </select>
+            </div>
+            <input id="revenue-title" type="text" placeholder="항목명 (예: #170 통영시 보건소 설문, 스타일씨 미션 등) *" required />
+            <div class="form-row">
+              <input id="revenue-face" type="number" min="0" step="1" placeholder="액면가 / 캐시 (원·C) *" required />
+              <input id="revenue-net" type="number" min="0" step="1" placeholder="실수령액 (원, 비우면 액면가)" />
+              <select id="revenue-owner">
+                <option value="비글">담당: 비글 (실장)</option>
+                <option value="피구">담당: 피구 (대리)</option>
+                <option value="구구">담당: 구구 (사원)</option>
+                <option value="둥둥">담당: 둥둥 (인턴)</option>
+                <option value="키루루">담당: 키루루 (사원)</option>
+                <option value="쿠링">담당: 쿠링 (사원)</option>
+                <option value="꼬붕">담당: 꼬붕 (인턴)</option>
+                <option value="도형님">담당: 도형님</option>
+              </select>
+            </div>
+            <input id="revenue-memo" type="text" placeholder="메모 (예: 신세계 5천원 → 팔라고 실수령 4,747원)" />
+            <div class="form-actions">
+              <button type="submit" class="btn-primary">수익 등록</button>
+            </div>
+          </form>
+        </details>
+
+        <div class="filter-bar">
+          <input id="revenue-search" type="search" placeholder="항목·담당자·메모 검색..." />
+          <select id="revenue-category-filter">
+            <option value="ALL">전체 구분</option>
+            <option value="설문 당첨">설문 당첨</option>
+            <option value="스타일씨 캐시">스타일씨 캐시</option>
+            <option value="블로그·애드센스">블로그·애드센스</option>
+            <option value="기타">기타</option>
+          </select>
+          <select id="revenue-status-filter">
+            <option value="ALL">전체 상태</option>
+            <option value="현금화완료">현금화완료</option>
+            <option value="보유중">보유중</option>
+            <option value="정산대기">정산대기</option>
+          </select>
+        </div>
+
+        <div id="revenue-list" class="stack-list"></div>
+      </section>
+
       <!-- 4. AI 연동 가이드 -->
       <section id="tab-api" class="tab-panel">
         <div class="card">
@@ -431,6 +495,10 @@
             <label>운영 채널 목록 읽기 (GET) / 추가 (POST channels.json)</label>
             <code id="api-channels-example"></code>
           </div>
+          <div class="api-box">
+            <label>수익 집계 읽기 (GET) / 추가 (POST) / 수정·조정 (PATCH · DELETE revenues/&lt;ID&gt;.json)</label>
+            <code id="api-revenues-example"></code>
+          </div>
           <p class="muted small-note">
             ※ 위 URL에는 접속 키가 포함되어 있으므로 외부 공개 채널에 그대로 붙여넣지 마세요.
           </p>
@@ -439,6 +507,6 @@
     </main>
   </div>
 
-  <script type="module" src="app.js?v=20261205c"></script>
+  <script type="module" src="app.js?v=20261207a"></script>
 </body>
 </html>

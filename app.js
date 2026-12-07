@@ -25,8 +25,10 @@ let cachedDrafts = [];
 let cachedSurveys = [];
 let cachedBlogs = [];
 let cachedChannels = [];
+let cachedRevenues = [];
 let cachedFiles = [];
 let editingChannelId = null;
+let editingRevenueId = null;
 
 /** 공유 메모 자동 삭제 기준: 30일 */
 const MEMO_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -182,6 +184,10 @@ function startSync() {
     `POST ${baseUrl}/drafts.json  {"author":"구구","platform":"티스토리","title":"제목","filename":"post.md","content":"본문...","status":"검수대기"}`;
   $("api-channels-example").textContent =
     `GET ${baseUrl}/channels.json  |  POST ${baseUrl}/channels.json  {"platform":"텔레그램","name":"채널명","url":"https://t.me/...","status":"운영중","memo":"메모"}`;
+  const revExample = $("api-revenues-example");
+  if (revExample)
+    revExample.textContent =
+      `GET ${baseUrl}/revenues.json  |  POST ${baseUrl}/revenues.json  |  PATCH ${baseUrl}/revenues/<ID>.json  {"netAmount":500,"status":"현금화완료","memo":"조정"}`;
   const filesExample = $("api-files-example");
   if (filesExample)
     filesExample.textContent =
@@ -279,6 +285,70 @@ function startSync() {
   );
 
   seedChannelsIfEmpty();
+
+  // 5. 수익 집계 실시간 구독
+  unsubs.push(
+    onValue(roomRef("revenues"), (snap) => {
+      const val = snap.val() || {};
+      cachedRevenues = Object.entries(val)
+        .map(([id, item]) => ({ id, ...item }))
+        .sort((a, b) => {
+          const da = String(a.date || "");
+          const db = String(b.date || "");
+          if (da !== db) return db.localeCompare(da);
+          return (b.createdAt || 0) - (a.createdAt || 0);
+        });
+      renderRevenues();
+    })
+  );
+
+  seedRevenuesIfEmpty();
+}
+
+const DEFAULT_REVENUES = [
+  {
+    key: "rev-170-tongyeong",
+    date: "2026-12-04",
+    category: "설문 당첨",
+    title: "#170 통영시(보건소) 주민 건강요구도 조사",
+    faceAmount: 5000,
+    netAmount: 4747,
+    owner: "비글",
+    status: "현금화완료",
+    memo: "신세계 상품권 5,000원 → 팔라고 현금화 실수령 4,747원",
+  },
+];
+
+async function seedRevenuesIfEmpty() {
+  try {
+    const seededSnap = await get(roomRef("meta/revenuesSeeded"));
+    if (seededSnap.exists()) return;
+    const revSnap = await get(roomRef("revenues"));
+    const existing = revSnap.val() || {};
+    if (Object.keys(existing).length) {
+      await set(roomRef("meta/revenuesSeeded"), Date.now());
+      return;
+    }
+    const now = Date.now();
+    const payload = {};
+    DEFAULT_REVENUES.forEach((r, i) => {
+      payload[r.key] = {
+        date: r.date,
+        category: r.category,
+        title: r.title,
+        faceAmount: r.faceAmount,
+        netAmount: r.netAmount,
+        owner: r.owner,
+        status: r.status,
+        memo: r.memo,
+        createdAt: now + i,
+      };
+    });
+    await update(roomRef("revenues"), payload);
+    await set(roomRef("meta/revenuesSeeded"), now);
+  } catch (err) {
+    console.error("revenue seed failed", err);
+  }
 }
 
 /**
@@ -940,6 +1010,142 @@ function renderChannels() {
     .join("");
 }
 
+function revenuePillColor(status) {
+  if (status === "현금화완료") return "green";
+  if (status === "보유중") return "blue";
+  return "orange";
+}
+
+const REVENUE_CATEGORIES = ["설문 당첨", "스타일씨 캐시", "블로그·애드센스", "기타"];
+const REVENUE_STATUSES = ["현금화완료", "보유중", "정산대기"];
+const REVENUE_OWNERS = ["비글", "피구", "구구", "둥둥", "키루루", "쿠링", "꼬붕", "도형님"];
+
+function formatWon(n) {
+  const num = Number(n) || 0;
+  return `${num.toLocaleString("ko-KR")}원`;
+}
+
+function renderRevenues() {
+  const now = new Date();
+  const curMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+
+  const getNet = (r) => {
+    const net = Number(r.netAmount);
+    if (!Number.isNaN(net) && r.netAmount !== "" && r.netAmount !== undefined && r.netAmount !== null) {
+      return net;
+    }
+    return Number(r.faceAmount) || 0;
+  };
+
+  let totalNet = 0;
+  let cashedNet = 0;
+  let holdingVal = 0;
+  let monthNet = 0;
+
+  cachedRevenues.forEach((r) => {
+    const v = getNet(r);
+    totalNet += v;
+    if (r.status === "현금화완료") cashedNet += v;
+    else holdingVal += v;
+    if (String(r.date || "").startsWith(curMonth)) monthNet += v;
+  });
+
+  $("revenue-stats").innerHTML = `
+    <div class="stat-box"><div class="stat-num">${formatWon(totalNet)}</div><div class="stat-label">총 누적 수익 (${cachedRevenues.length}건)</div></div>
+    <div class="stat-box"><div class="stat-num">${formatWon(cashedNet)}</div><div class="stat-label">현금화 실수령</div></div>
+    <div class="stat-box"><div class="stat-num">${formatWon(holdingVal)}</div><div class="stat-label">보유중·대기</div></div>
+    <div class="stat-box"><div class="stat-num">${formatWon(monthNet)}</div><div class="stat-label">${curMonth} 이번 달</div></div>
+  `;
+
+  const dateInput = $("revenue-date");
+  if (dateInput && !dateInput.value) {
+    dateInput.value = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  }
+
+  const q = $("revenue-search").value.trim().toLowerCase();
+  const cf = $("revenue-category-filter").value;
+  const sf = $("revenue-status-filter").value;
+
+  const filtered = cachedRevenues.filter((r) => {
+    if (cf !== "ALL" && r.category !== cf) return false;
+    if (sf !== "ALL" && r.status !== sf) return false;
+    if (!q) return true;
+    return [r.title, r.category, r.owner, r.memo, r.date, r.status]
+      .filter(Boolean)
+      .some((v) => String(v).toLowerCase().includes(q));
+  });
+
+  const el = $("revenue-list");
+  if (!filtered.length) {
+    el.innerHTML = `<div class="card muted">등록된 수익 내역이 없습니다.</div>`;
+    return;
+  }
+
+  el.innerHTML = filtered
+    .map((r) => {
+      const isEditing = editingRevenueId === r.id;
+      const face = Number(r.faceAmount) || 0;
+      const net = getNet(r);
+      const unitLabel = r.category === "스타일씨 캐시" ? "C" : "원";
+      return `
+    <div class="item-card">
+      <div class="item-head">
+        <div class="item-title">
+          <span class="pill">${escapeHtml(r.category || "기타")}</span>
+          ${escapeHtml(r.title || "제목 없음")}
+        </div>
+        <span class="pill ${revenuePillColor(r.status)}">${escapeHtml(r.status || "현금화완료")}</span>
+      </div>
+      ${
+        isEditing
+          ? `
+        <div class="channel-edit-box">
+          <div class="form-row">
+            <input id="rev-edit-date-${r.id}" type="date" value="${escapeHtml(r.date || "")}" />
+            <select id="rev-edit-category-${r.id}">
+              ${REVENUE_CATEGORIES.map((opt) => `<option value="${opt}" ${r.category === opt ? "selected" : ""}>${opt}</option>`).join("")}
+            </select>
+            <select id="rev-edit-status-${r.id}">
+              ${REVENUE_STATUSES.map((opt) => `<option value="${opt}" ${r.status === opt ? "selected" : ""}>${opt}</option>`).join("")}
+            </select>
+          </div>
+          <input id="rev-edit-title-${r.id}" type="text" value="${escapeHtml(r.title || "")}" placeholder="항목명" />
+          <div class="form-row">
+            <input id="rev-edit-face-${r.id}" type="number" min="0" step="1" value="${face}" placeholder="액면가/캐시" />
+            <input id="rev-edit-net-${r.id}" type="number" min="0" step="1" value="${net}" placeholder="실수령액" />
+            <select id="rev-edit-owner-${r.id}">
+              ${REVENUE_OWNERS.map((opt) => `<option value="${opt}" ${r.owner === opt ? "selected" : ""}>${opt}</option>`).join("")}
+            </select>
+          </div>
+          <input id="rev-edit-memo-${r.id}" type="text" value="${escapeHtml(r.memo || "")}" placeholder="메모" />
+          <div class="memo-edit-actions">
+            <button type="button" class="btn-small" data-rev-cancel="${r.id}">취소</button>
+            <button type="button" class="btn-primary" style="padding:5px 12px;font-size:12px;" data-rev-save="${r.id}">저장</button>
+          </div>
+        </div>`
+          : `
+        <div class="item-meta">
+          <span>💰 <strong>${net.toLocaleString("ko-KR")}원</strong>${face && face !== net ? ` (액면 ${face.toLocaleString("ko-KR")}${unitLabel})` : unitLabel === "C" ? ` (${face.toLocaleString("ko-KR")}C)` : ""}</span>
+          ${r.date ? `<span>· 📅 ${escapeHtml(r.date)}</span>` : ""}
+          ${r.owner ? `<span>· 담당 ${escapeHtml(r.owner)}</span>` : ""}
+        </div>
+        ${r.memo ? `<div class="item-body muted">${escapeHtml(r.memo)}</div>` : ""}
+        <div class="item-foot">
+          <span></span>
+          <div class="item-actions">
+            <select class="status-select" data-rev-status="${r.id}">
+              ${REVENUE_STATUSES.map((opt) => `<option value="${opt}" ${r.status === opt ? "selected" : ""}>${opt}</option>`).join("")}
+            </select>
+            <button type="button" class="btn-small" data-rev-edit="${r.id}">✏️ 수정</button>
+            <button type="button" class="btn-small btn-danger" data-rev-del="${r.id}">삭제</button>
+          </div>
+        </div>`
+      }
+    </div>`;
+    })
+    .join("");
+}
+
 // Event Listeners
 $("pin-form").addEventListener("submit", (e) => {
   e.preventDefault();
@@ -1135,6 +1341,29 @@ $("channel-form").addEventListener("submit", async (e) => {
   e.target.reset();
 });
 
+$("revenue-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const title = $("revenue-title").value.trim();
+  if (!title) return;
+  const faceVal = Number($("revenue-face").value || 0);
+  const netRaw = $("revenue-net").value.trim();
+  const netVal = netRaw === "" ? faceVal : Number(netRaw);
+  await push(roomRef("revenues"), {
+    date: $("revenue-date").value,
+    category: $("revenue-category").value,
+    status: $("revenue-status").value,
+    title,
+    faceAmount: faceVal,
+    netAmount: netVal,
+    owner: $("revenue-owner").value,
+    memo: $("revenue-memo").value.trim(),
+    createdAt: Date.now(),
+  });
+  e.target.reset();
+  const now = new Date();
+  $("revenue-date").value = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+});
+
 $("file-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const files = Array.from($("file-file").files || []);
@@ -1202,6 +1431,9 @@ $("blog-platform-filter").addEventListener("change", renderBlogs);
 $("blog-status-filter").addEventListener("change", renderBlogs);
 $("channel-search").addEventListener("input", renderChannels);
 $("channel-status-filter").addEventListener("change", renderChannels);
+$("revenue-search").addEventListener("input", renderRevenues);
+$("revenue-category-filter").addEventListener("change", renderRevenues);
+$("revenue-status-filter").addEventListener("change", renderRevenues);
 
 document.addEventListener("click", async (e) => {
   const t = e.target;
@@ -1331,6 +1563,34 @@ document.addEventListener("click", async (e) => {
     renderChannels();
   } else if (t.dataset.channelDel) {
     await remove(roomRef(`channels/${t.dataset.channelDel}`));
+  } else if (t.dataset.revEdit) {
+    editingRevenueId = t.dataset.revEdit;
+    renderRevenues();
+  } else if (t.dataset.revCancel) {
+    editingRevenueId = null;
+    renderRevenues();
+  } else if (t.dataset.revSave) {
+    const id = t.dataset.revSave;
+    const title = $(`rev-edit-title-${id}`).value.trim();
+    if (!title) return;
+    const faceVal = Number($(`rev-edit-face-${id}`).value || 0);
+    const netRaw = $(`rev-edit-net-${id}`).value.trim();
+    const netVal = netRaw === "" ? faceVal : Number(netRaw);
+    await update(roomRef(`revenues/${id}`), {
+      date: $(`rev-edit-date-${id}`).value,
+      category: $(`rev-edit-category-${id}`).value,
+      status: $(`rev-edit-status-${id}`).value,
+      title,
+      faceAmount: faceVal,
+      netAmount: netVal,
+      owner: $(`rev-edit-owner-${id}`).value,
+      memo: $(`rev-edit-memo-${id}`).value.trim(),
+      updatedAt: Date.now(),
+    });
+    editingRevenueId = null;
+    renderRevenues();
+  } else if (t.dataset.revDel) {
+    await remove(roomRef(`revenues/${t.dataset.revDel}`));
   } else if (t.dataset.copy) {
     const text = $(t.dataset.copy).textContent;
     await navigator.clipboard.writeText(text);
@@ -1349,6 +1609,11 @@ document.addEventListener("change", async (e) => {
     await update(roomRef(`drafts/${t.dataset.draftStatus}`), { status: t.value });
   } else if (t.dataset.channelStatus) {
     await update(roomRef(`channels/${t.dataset.channelStatus}`), {
+      status: t.value,
+      updatedAt: Date.now(),
+    });
+  } else if (t.dataset.revStatus) {
+    await update(roomRef(`revenues/${t.dataset.revStatus}`), {
       status: t.value,
       updatedAt: Date.now(),
     });
