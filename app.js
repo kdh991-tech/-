@@ -459,6 +459,7 @@ function memoCardHtml(m) {
                 <select data-reply-author>
                   <option value="도형님" selected>👤 도형님</option>
                   <option value="비글">🐶 비글 (실장)</option>
+                  <option value="몰랑이">🫧 몰랑이 (차장)</option>
                   <option value="피구">📱 피구 (대리)</option>
                   <option value="키루루">🔑 키루루 (사원)</option>
                   <option value="쿠링">🔔 쿠링 (사원)</option>
@@ -1018,7 +1019,7 @@ function revenuePillColor(status) {
 
 const REVENUE_CATEGORIES = ["설문 당첨", "스타일씨 캐시", "블로그·애드센스", "기타"];
 const REVENUE_STATUSES = ["현금화완료", "보유중", "정산대기"];
-const REVENUE_OWNERS = ["비글", "피구", "구구", "둥둥", "키루루", "쿠링", "꼬붕", "도형님"];
+const REVENUE_OWNERS = ["비글", "몰랑이", "피구", "구구", "둥둥", "키루루", "쿠링", "꼬붕", "도형님"];
 
 function formatWon(n) {
   const num = Number(n) || 0;
