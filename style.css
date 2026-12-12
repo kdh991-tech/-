@@ -717,6 +717,44 @@ button {
   flex-wrap: wrap;
 }
 
+/* Image Folders */
+.folder-card summary.folder-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  list-style: none;
+  font-weight: 700;
+  font-size: 14px;
+  color: var(--ink);
+}
+.folder-card summary.folder-summary::-webkit-details-marker {
+  display: none;
+}
+.folder-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.folder-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.order-badge {
+  display: inline-block;
+  background: var(--accent-soft, #e8f5ee);
+  color: var(--accent-dark, #1b5e3a);
+  font-size: 11px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 6px;
+  margin-right: 5px;
+}
+
 @media (max-width: 560px) {
   .stats-grid {
     grid-template-columns: repeat(2, 1fr);

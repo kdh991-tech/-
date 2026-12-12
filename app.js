@@ -228,6 +228,7 @@ function startSync() {
         .map(([id, item]) => ({ id, ...item }))
         .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
       renderDrafts();
+      renderImages();
     })
   );
 
@@ -537,21 +538,18 @@ async function purgeOldMemos(list) {
   }
 }
 
-function renderImages() {
-  const el = $("image-list");
-  if (!cachedImages.length) {
-    el.innerHTML = `<div class="card muted" style="grid-column:1/-1;">아직 올라온 이미지가 없어요. 사진을 올려 비서들과 공유해 보세요!</div>`;
-    return;
-  }
-  el.innerHTML = cachedImages
-    .map(
-      (img) => `
+function renderImageCard(img) {
+  const orderBadge =
+    typeof img.order === "number"
+      ? `<span class="order-badge">${img.order === 0 ? "대표 썸네일" : `${img.order}번`}</span>`
+      : "";
+  return `
     <div class="image-card">
       <div class="image-thumb-wrap" data-image-open="${img.id}" title="클릭하여 원본 보기">
         <img class="image-thumb" src="${img.dataUrl}" alt="${escapeHtml(img.caption || img.filename || "공유 이미지")}" />
       </div>
       <div class="image-info">
-        <div class="image-caption">${escapeHtml(img.caption || img.filename || "제목 없음")}</div>
+        <div class="image-caption">${orderBadge}${escapeHtml(img.caption || img.filename || "제목 없음")}</div>
         <div class="image-meta">
           ${escapeHtml(img.author || "도형님")} · ${formatTime(img.createdAt)}
           ${img.width && img.height ? ` · ${img.width}×${img.height}` : ""}
@@ -562,9 +560,79 @@ function renderImages() {
           <button type="button" class="btn-small btn-danger" data-image-del="${img.id}">삭제</button>
         </div>
       </div>
-    </div>`
-    )
-    .join("");
+    </div>`;
+}
+
+function renderImages() {
+  const el = $("image-list");
+  if (!cachedImages.length) {
+    el.innerHTML = `<div class="card muted">아직 올라온 이미지가 없어요. 사진을 올려 비서들과 공유해 보세요!</div>`;
+    return;
+  }
+
+  const folders = new Map();
+  const misc = [];
+  cachedImages.forEach((img) => {
+    const f = (img.folder || "").trim();
+    if (!f) {
+      misc.push(img);
+      return;
+    }
+    if (!folders.has(f)) folders.set(f, []);
+    folders.get(f).push(img);
+  });
+
+  const parts = [];
+  if (folders.size) {
+    const folderEntries = Array.from(folders.entries()).sort((a, b) => {
+      const aMax = Math.max(...a[1].map((x) => x.createdAt || 0));
+      const bMax = Math.max(...b[1].map((x) => x.createdAt || 0));
+      return bMax - aMax;
+    });
+
+    folderEntries.forEach(([folderName, imgs]) => {
+      imgs.sort((a, b) => {
+        const ao = typeof a.order === "number" ? a.order : 9999;
+        const bo = typeof b.order === "number" ? b.order : 9999;
+        if (ao !== bo) return ao - bo;
+        return (a.createdAt || 0) - (b.createdAt || 0);
+      });
+
+      const draftId = imgs.find((x) => x.draftId)?.draftId;
+      const draft = draftId ? cachedDrafts.find((d) => d.id === draftId) : null;
+      const statusBadge = draft
+        ? `<span class="pill ${draftPillColor(draft.status)}">${escapeHtml(draft.status || "검수대기")}</span>`
+        : "";
+      const copyBtn = draft
+        ? `<button type="button" class="btn-small" data-folder-copy="${draft.id}">📋 본문 복사</button>`
+        : "";
+
+      parts.push(`
+        <details class="card folder-card">
+          <summary class="folder-summary">
+            <span class="folder-title">📁 ${escapeHtml(folderName)} <span class="muted">(${imgs.length}장)</span> ${statusBadge}</span>
+            <span class="folder-actions">${copyBtn}</span>
+          </summary>
+          <div class="image-grid" style="margin-top:12px;">
+            ${imgs.map(renderImageCard).join("")}
+          </div>
+        </details>`);
+    });
+  }
+
+  if (misc.length) {
+    parts.push(`
+      <details class="card folder-card"${folders.size === 0 ? " open" : ""}>
+        <summary class="folder-summary">
+          <span class="folder-title">🖼️ 기타 · 공용 이미지 <span class="muted">(${misc.length}장)</span></span>
+        </summary>
+        <div class="image-grid" style="margin-top:12px;">
+          ${misc.map(renderImageCard).join("")}
+        </div>
+      </details>`);
+  }
+
+  el.innerHTML = parts.join("");
 }
 
 function compressImageToDataUrl(file, maxSide = 1280, quality = 0.85) {
@@ -1184,6 +1252,7 @@ $("image-form").addEventListener("submit", async (e) => {
   const files = Array.from($("image-file").files || []);
   if (!files.length) return;
   const author = $("image-author").value;
+  const folder = ($("image-folder") ? $("image-folder").value : "").trim();
   const caption = $("image-caption").value.trim();
   const statusEl = $("image-upload-status");
   const btn = $("image-submit-btn");
@@ -1193,7 +1262,7 @@ $("image-form").addEventListener("submit", async (e) => {
     for (let i = 0; i < files.length; i++) {
       statusEl.textContent = `업로드 중... (${i + 1}/${files.length})`;
       const converted = await compressImageToDataUrl(files[i]);
-      await push(roomRef("images"), {
+      const payload = {
         author,
         caption: files.length > 1 && caption ? `${caption} (${i + 1}/${files.length})` : caption,
         filename: converted.filename,
@@ -1202,9 +1271,15 @@ $("image-form").addEventListener("submit", async (e) => {
         sizeKB: converted.sizeKB,
         dataUrl: converted.dataUrl,
         createdAt: Date.now(),
-      });
+      };
+      if (folder) {
+        payload.folder = folder;
+        payload.order = i + 1;
+      }
+      await push(roomRef("images"), payload);
     }
     $("image-file").value = "";
+    if ($("image-folder")) $("image-folder").value = "";
     $("image-caption").value = "";
     statusEl.textContent = `${files.length}장 업로드 완료!`;
     setTimeout(() => {
@@ -1438,6 +1513,24 @@ $("revenue-status-filter").addEventListener("change", renderRevenues);
 
 document.addEventListener("click", async (e) => {
   const t = e.target;
+  const folderCopyBtn = t.closest("[data-folder-copy]");
+  if (folderCopyBtn) {
+    e.preventDefault();
+    e.stopPropagation();
+    const draft = cachedDrafts.find((d) => d.id === folderCopyBtn.dataset.folderCopy);
+    if (draft) {
+      try {
+        await navigator.clipboard.writeText(draft.content || draft.body || "");
+        folderCopyBtn.textContent = "✅ 복사됨!";
+        setTimeout(() => {
+          folderCopyBtn.textContent = "📋 본문 복사";
+        }, 1500);
+      } catch {
+        alert("클립보드 복사에 실패했습니다. 초안·파일 탭에서 복사해 주세요.");
+      }
+    }
+    return;
+  }
   const openWrap = t.closest("[data-image-open]");
   if (openWrap) {
     const img = cachedImages.find((item) => item.id === openWrap.dataset.imageOpen);
