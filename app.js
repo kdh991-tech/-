@@ -677,9 +677,9 @@ function compressImageToDataUrl(file, maxSide = 1280, quality = 0.85) {
 }
 
 function draftPillColor(status) {
-  if (status === "반영완료") return "green";
-  if (status === "검수완료") return "blue";
-  if (status === "검수대기") return "orange";
+  if (status === "반영완료" || status === "발행완료") return "green";
+  if (status === "검수완료" || status === "예약발행완료") return "blue";
+  if (status === "검수대기" || status === "임시저장완료") return "orange";
   if (status === "수정필요") return "red";
   return "";
 }
@@ -727,7 +727,11 @@ function renderDrafts() {
         hasContent
           ? `<details class="draft-preview">
               <summary>본문 미리보기 (${charCount.toLocaleString()}자 · ${lineCount}줄)</summary>
-              <pre>${escapeHtml(d.content)}</pre>
+              <div class="rich-preview" style="background:#fff;color:#111;padding:12px;border-radius:8px;margin-bottom:8px;overflow-x:auto;">${markdownToRichHtml(d.content)}</div>
+              <details>
+                <summary class="muted" style="font-size:12px;cursor:pointer;">마크다운 원문 보기</summary>
+                <pre>${escapeHtml(d.content)}</pre>
+              </details>
             </details>`
           : ""
       }
@@ -739,9 +743,13 @@ function renderDrafts() {
         </div>
         <div class="item-actions">
           <select class="status-select" data-draft-status="${d.id}">
-            ${["검수대기", "수정필요", "검수완료", "반영완료"]
-              .map((opt) => `<option value="${opt}" ${d.status === opt ? "selected" : ""}>${opt}</option>`)
-              .join("")}
+            ${(() => {
+              const baseOpts = ["검수대기", "수정필요", "검수완료", "임시저장완료", "예약발행완료", "발행완료", "반영완료"];
+              if (d.status && !baseOpts.includes(d.status)) baseOpts.push(d.status);
+              return baseOpts
+                .map((opt) => `<option value="${escapeHtml(opt)}" ${d.status === opt ? "selected" : ""}>${escapeHtml(opt)}</option>`)
+                .join("");
+            })()}
           </select>
           <button type="button" class="btn-small btn-danger" data-draft-del="${d.id}">삭제</button>
         </div>
@@ -1847,11 +1855,11 @@ function markdownToRichHtml(md) {
       const thStyle =
         'style="border:1px solid #d0d7de;padding:8px 10px;background:#f6f8fa;text-align:left;font-weight:700;"';
       const tdStyle = 'style="border:1px solid #d0d7de;padding:8px 10px;"';
-      let tbl = '<table style="border-collapse:collapse;width:100%;margin:12px 0;font-size:14px;"><thead><tr>';
+      let tbl = '<table border="1" cellspacing="0" cellpadding="8" style="border-collapse:collapse;width:100%;margin:12px 0;font-size:14px;border:1px solid #d0d7de;"><tbody><tr>';
       headers.forEach((h) => {
         tbl += `<th ${thStyle}>${inlineMdToHtml(h)}</th>`;
       });
-      tbl += "</tr></thead><tbody>";
+      tbl += "</tr>";
       rows.forEach((r) => {
         tbl += "<tr>";
         for (let c = 0; c < headers.length; c++) {
@@ -1938,11 +1946,12 @@ function markdownToRichHtml(md) {
 }
 
 async function copyRichDraft(text) {
-  const html = markdownToRichHtml(text);
+  const bodyHtml = markdownToRichHtml(text);
+  const fullHtml = `<!DOCTYPE html><html><head><meta charset="utf-8"></head><body><!--StartFragment-->${bodyHtml}<!--EndFragment--></body></html>`;
   if (navigator.clipboard && window.ClipboardItem) {
     try {
       const item = new ClipboardItem({
-        "text/html": new Blob([html], { type: "text/html" }),
+        "text/html": new Blob([fullHtml], { type: "text/html" }),
         "text/plain": new Blob([text], { type: "text/plain" }),
       });
       await navigator.clipboard.write([item]);
@@ -1952,13 +1961,17 @@ async function copyRichDraft(text) {
     }
   }
   const box = document.createElement("div");
-  box.contentEditable = "true";
   box.style.position = "fixed";
-  box.style.left = "-9999px";
+  box.style.left = "0";
   box.style.top = "0";
+  box.style.width = "1px";
+  box.style.height = "1px";
+  box.style.opacity = "0.01";
+  box.style.overflow = "hidden";
+  box.style.pointerEvents = "none";
   box.style.background = "#fff";
   box.style.color = "#000";
-  box.innerHTML = html;
+  box.innerHTML = bodyHtml;
   document.body.appendChild(box);
   const range = document.createRange();
   range.selectNodeContents(box);
