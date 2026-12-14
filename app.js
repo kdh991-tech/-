@@ -21,6 +21,9 @@ let cachedMemos = [];
 let editingMemoId = null;
 let replyingMemoId = null;
 let cachedImages = [];
+/** 이미지 탭을 처음 열었을 때만 images 노드를 내려받는다 (초기 로딩 지연 방지) */
+let imagesLoaded = false;
+let imagesLoading = false;
 let cachedDrafts = [];
 let cachedSurveys = [];
 let cachedBlogs = [];
@@ -146,6 +149,9 @@ async function tryUnlock(pin) {
     $("lock-screen").classList.add("hidden");
     $("app-screen").classList.remove("hidden");
     startSync();
+    // 잠금 전에 보던 탭이 이미지 탭이면 다시 그때 불러온다
+    const activeTab = document.querySelector(".tab.active");
+    if (activeTab && activeTab.dataset.tab === "images") ensureImagesLoaded();
   } catch (err) {
     console.error(err);
     sessionStorage.removeItem("pickle_office_pin");
@@ -157,6 +163,9 @@ function lockApp() {
   unsubs.forEach((fn) => fn());
   unsubs = [];
   currentRoomKey = null;
+  imagesLoaded = false;
+  imagesLoading = false;
+  cachedImages = [];
   sessionStorage.removeItem("pickle_office_pin");
   $("pin-input").value = "";
   $("app-screen").classList.add("hidden");
@@ -209,16 +218,8 @@ function startSync() {
     })
   );
 
-  // 1-2. 이미지 실시간 구독
-  unsubs.push(
-    onValue(roomRef("images"), (snap) => {
-      const val = snap.val() || {};
-      cachedImages = Object.entries(val)
-        .map(([id, item]) => ({ id, ...item }))
-        .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-      renderImages();
-    })
-  );
+  // 1-2. 이미지 — 여기서 구독하지 않는다. images 노드가 55MB라 초기 진입이 느려지므로
+  //      '이미지' 탭을 처음 눌렀을 때 ensureImagesLoaded()가 구독을 시작한다.
 
   // 1-3. 초안·파일 실시간 구독
   unsubs.push(
@@ -546,7 +547,7 @@ function renderImageCard(img) {
   return `
     <div class="image-card">
       <div class="image-thumb-wrap" data-image-open="${img.id}" title="클릭하여 원본 보기">
-        <img class="image-thumb" src="${img.dataUrl}" alt="${escapeHtml(img.caption || img.filename || "공유 이미지")}" />
+        <img class="image-thumb" src="${img.dataUrl}" loading="lazy" decoding="async" alt="${escapeHtml(img.caption || img.filename || "공유 이미지")}" />
       </div>
       <div class="image-info">
         <div class="image-caption">${orderBadge}${escapeHtml(img.caption || img.filename || "제목 없음")}</div>
@@ -563,8 +564,46 @@ function renderImageCard(img) {
     </div>`;
 }
 
+/**
+ * '이미지' 탭 첫 진입 시 images 노드를 한 번만 구독한다.
+ * 초기 로딩에서는 호출하지 않으므로 메모·초안 탭은 images 없이 바로 뜬다.
+ */
+function ensureImagesLoaded() {
+  if (imagesLoaded || imagesLoading) return;
+  imagesLoading = true;
+  renderImages();
+  unsubs.push(
+    onValue(
+      roomRef("images"),
+      (snap) => {
+        const val = snap.val() || {};
+        cachedImages = Object.entries(val)
+          .map(([id, item]) => ({ id, ...item }))
+          .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+        imagesLoaded = true;
+        imagesLoading = false;
+        renderImages();
+      },
+      (err) => {
+        console.error("images load failed", err);
+        imagesLoading = false;
+        const el = $("image-list");
+        if (el) {
+          el.innerHTML = `<div class="card muted">이미지를 불러오지 못했습니다. 탭을 다시 눌러 주세요.</div>`;
+        }
+      }
+    )
+  );
+}
+
 function renderImages() {
   const el = $("image-list");
+  if (!imagesLoaded) {
+    el.innerHTML = imagesLoading
+      ? `<div class="card muted">⏳ 이미지 불러오는 중... (사진이 많아 잠시 걸릴 수 있어요)</div>`
+      : `<div class="card muted">🖼️ '이미지' 탭을 열면 사진을 불러옵니다.</div>`;
+    return;
+  }
   if (!cachedImages.length) {
     el.innerHTML = `<div class="card muted">아직 올라온 이미지가 없어요. 사진을 올려 비서들과 공유해 보세요!</div>`;
     return;
@@ -1247,6 +1286,8 @@ document.querySelectorAll(".tab").forEach((btn) => {
     document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
     btn.classList.add("active");
     $(`tab-${btn.dataset.tab}`).classList.add("active");
+    // 이미지 탭은 처음 열 때 데이터를 내려받는다 (초기 로딩 절감)
+    if (btn.dataset.tab === "images") ensureImagesLoaded();
   });
 });
 
@@ -1269,6 +1310,7 @@ $("image-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const files = Array.from($("image-file").files || []);
   if (!files.length) return;
+  ensureImagesLoaded();
   const author = $("image-author").value;
   const folder = ($("image-folder") ? $("image-folder").value : "").trim();
   const caption = $("image-caption").value.trim();
