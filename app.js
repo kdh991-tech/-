@@ -604,14 +604,15 @@ function renderImages() {
         ? `<span class="pill ${draftPillColor(draft.status)}">${escapeHtml(draft.status || "검수대기")}</span>`
         : "";
       const copyBtn = draft
-        ? `<button type="button" class="btn-small" data-folder-copy="${draft.id}">📋 본문 복사</button>`
+        ? `<button type="button" class="btn-small" data-folder-copy="${draft.id}">📋 본문 복사</button><button type="button" class="btn-small" data-folder-rich-copy="${draft.id}">✨ 서식 복사</button>`
         : "";
+      const zipBtn = `<button type="button" class="btn-small" data-folder-zip="${encodeURIComponent(folderName)}">📦 순서대로 ZIP</button>`;
 
       parts.push(`
         <details class="card folder-card">
           <summary class="folder-summary">
             <span class="folder-title">📁 ${escapeHtml(folderName)} <span class="muted">(${imgs.length}장)</span> ${statusBadge}</span>
-            <span class="folder-actions">${copyBtn}</span>
+            <span class="folder-actions">${zipBtn}${copyBtn}</span>
           </summary>
           <div class="image-grid" style="margin-top:12px;">
             ${imgs.map(renderImageCard).join("")}
@@ -733,6 +734,7 @@ function renderDrafts() {
       <div class="item-foot">
         <div class="item-actions">
           ${hasContent ? `<button type="button" class="btn-small" data-draft-copy="${d.id}">📋 원문 복사</button>` : ""}
+          ${hasContent ? `<button type="button" class="btn-small" data-draft-rich-copy="${d.id}">✨ 서식 복사</button>` : ""}
           ${hasFile ? `<button type="button" class="btn-small" data-draft-download="${d.id}">⬇️ 다운로드</button>` : ""}
         </div>
         <div class="item-actions">
@@ -1513,6 +1515,67 @@ $("revenue-status-filter").addEventListener("change", renderRevenues);
 
 document.addEventListener("click", async (e) => {
   const t = e.target;
+  const folderZipBtn = t.closest("[data-folder-zip]");
+  if (folderZipBtn) {
+    e.preventDefault();
+    e.stopPropagation();
+    const folderName = decodeURIComponent(folderZipBtn.dataset.folderZip || "");
+    const imgs = cachedImages
+      .filter((img) => (img.folder || "").trim() === folderName)
+      .sort((a, b) => {
+        const ao = typeof a.order === "number" ? a.order : 9999;
+        const bo = typeof b.order === "number" ? b.order : 9999;
+        if (ao !== bo) return ao - bo;
+        return (a.createdAt || 0) - (b.createdAt || 0);
+      });
+    if (!imgs.length) return;
+    const prevText = folderZipBtn.textContent;
+    folderZipBtn.textContent = "⏳ 묶는 중...";
+    try {
+      const entries = imgs.map((img, idx) => {
+        const rawName = (img.filename || `image_${idx + 1}.jpg`).replace(/[\\/:*?"<>|]/g, "_");
+        const prefix = String(idx + 1).padStart(2, "0") + "_";
+        const name = /^\d{1,3}[_.-]/.test(rawName) ? rawName : prefix + rawName;
+        return { name, data: dataUrlToUint8Array(img.dataUrl) };
+      });
+      const blob = buildZipBlob(entries);
+      const safeFolder = (folderName || "images").replace(/[\\/:*?"<>|]/g, "_");
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `${safeFolder}.zip`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      folderZipBtn.textContent = "✅ ZIP 완료!";
+      setTimeout(() => {
+        folderZipBtn.textContent = prevText;
+      }, 1600);
+    } catch (err) {
+      console.error(err);
+      folderZipBtn.textContent = prevText;
+      alert("ZIP 생성 중 오류가 발생했습니다.");
+    }
+    return;
+  }
+  const folderRichBtn = t.closest("[data-folder-rich-copy]");
+  if (folderRichBtn) {
+    e.preventDefault();
+    e.stopPropagation();
+    const draft = cachedDrafts.find((d) => d.id === folderRichBtn.dataset.folderRichCopy);
+    if (draft) {
+      try {
+        await copyRichDraft(draft.content || draft.body || "");
+        folderRichBtn.textContent = "✅ 서식 복사됨!";
+        setTimeout(() => {
+          folderRichBtn.textContent = "✨ 서식 복사";
+        }, 1500);
+      } catch {
+        alert("서식 복사에 실패했습니다. 원문 복사를 이용해 주세요.");
+      }
+    }
+    return;
+  }
   const folderCopyBtn = t.closest("[data-folder-copy]");
   if (folderCopyBtn) {
     e.preventDefault();
@@ -1600,6 +1663,17 @@ document.addEventListener("click", async (e) => {
     await remove(roomRef(`memos/${t.dataset.memoDel}`));
   } else if (t.dataset.imageDel) {
     await remove(roomRef(`images/${t.dataset.imageDel}`));
+  } else if (t.dataset.draftRichCopy) {
+    const d = cachedDrafts.find((item) => item.id === t.dataset.draftRichCopy);
+    if (d && d.content) {
+      try {
+        await copyRichDraft(d.content);
+        t.textContent = "✅ 서식 복사됨!";
+        setTimeout(() => (t.textContent = "✨ 서식 복사"), 1400);
+      } catch {
+        alert("서식 복사에 실패했습니다. 원문 복사를 이용해 주세요.");
+      }
+    }
   } else if (t.dataset.draftCopy) {
     const d = cachedDrafts.find((item) => item.id === t.dataset.draftCopy);
     if (d && d.content) {
@@ -1713,6 +1787,285 @@ document.addEventListener("change", async (e) => {
     });
   }
 });
+
+// =========================================
+// 서식 복사(마크다운 표 → HTML 표) & 순서대로 ZIP 다운로드
+// =========================================
+function inlineMdToHtml(str) {
+  let s = escapeHtml(str);
+  s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+  s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+  s = s.replace(/\*([^*]+)\*/g, "<em>$1</em>");
+  s = s.replace(/`([^`]+)`/g, "<code>$1</code>");
+  return s;
+}
+
+function isTableDivider(line) {
+  const t = line.trim();
+  if (!t.includes("|")) return false;
+  const cells = t.replace(/^\|/, "").replace(/\|$/, "").split("|");
+  return cells.length >= 1 && cells.every((c) => /^\s*:?-{2,}:?\s*$/.test(c));
+}
+
+function splitTableRow(line) {
+  return line
+    .trim()
+    .replace(/^\|/, "")
+    .replace(/\|$/, "")
+    .split("|")
+    .map((c) => c.trim());
+}
+
+function markdownToRichHtml(md) {
+  const raw = String(md || "").replace(/\r\n/g, "\n");
+  // 이미 HTML 테이블/태그가 중심인 초안이면 그대로 반환
+  if (/<table[\s>]/i.test(raw) && !/\n\|[^\n]+\|\n\|[\s:|-]+\|/m.test(raw)) {
+    return raw;
+  }
+  const lines = raw.split("\n");
+  const out = [];
+  let i = 0;
+
+  while (i < lines.length) {
+    const line = lines[i];
+    const trimmed = line.trim();
+
+    if (!trimmed) {
+      i++;
+      continue;
+    }
+
+    // 마크다운 표
+    if (trimmed.includes("|") && i + 1 < lines.length && isTableDivider(lines[i + 1])) {
+      const headers = splitTableRow(line);
+      i += 2;
+      const rows = [];
+      while (i < lines.length && lines[i].trim().includes("|") && !isTableDivider(lines[i])) {
+        rows.push(splitTableRow(lines[i]));
+        i++;
+      }
+      const thStyle =
+        'style="border:1px solid #d0d7de;padding:8px 10px;background:#f6f8fa;text-align:left;font-weight:700;"';
+      const tdStyle = 'style="border:1px solid #d0d7de;padding:8px 10px;"';
+      let tbl = '<table style="border-collapse:collapse;width:100%;margin:12px 0;font-size:14px;"><thead><tr>';
+      headers.forEach((h) => {
+        tbl += `<th ${thStyle}>${inlineMdToHtml(h)}</th>`;
+      });
+      tbl += "</tr></thead><tbody>";
+      rows.forEach((r) => {
+        tbl += "<tr>";
+        for (let c = 0; c < headers.length; c++) {
+          tbl += `<td ${tdStyle}>${inlineMdToHtml(r[c] || "")}</td>`;
+        }
+        tbl += "</tr>";
+      });
+      tbl += "</tbody></table>";
+      out.push(tbl);
+      continue;
+    }
+
+    // 제목
+    const hm = trimmed.match(/^(#{1,4})\s+(.+)$/);
+    if (hm) {
+      const lvl = Math.min(4, Math.max(2, hm[1].length));
+      out.push(`<h${lvl} style="margin:16px 0 8px;">${inlineMdToHtml(hm[2])}</h${lvl}>`);
+      i++;
+      continue;
+    }
+
+    // 구분선
+    if (/^(-{3,}|\*{3,})$/.test(trimmed)) {
+      out.push("<hr />");
+      i++;
+      continue;
+    }
+
+    // 인용구
+    if (trimmed.startsWith(">")) {
+      const qLines = [];
+      while (i < lines.length && lines[i].trim().startsWith(">")) {
+        qLines.push(inlineMdToHtml(lines[i].trim().replace(/^>\s?/, "")));
+        i++;
+      }
+      out.push(
+        `<blockquote style="border-left:3px solid #ccc;padding:4px 12px;margin:10px 0;color:#444;">${qLines.join("<br />")}</blockquote>`
+      );
+      continue;
+    }
+
+    // 순서 없는 목록
+    if (/^[-*]\s+/.test(trimmed)) {
+      const items = [];
+      while (i < lines.length && /^[-*]\s+/.test(lines[i].trim())) {
+        items.push(`<li>${inlineMdToHtml(lines[i].trim().replace(/^[-*]\s+/, ""))}</li>`);
+        i++;
+      }
+      out.push(`<ul>${items.join("")}</ul>`);
+      continue;
+    }
+
+    // 순서 있는 목록
+    if (/^\d+\.\s+/.test(trimmed)) {
+      const items = [];
+      while (i < lines.length && /^\d+\.\s+/.test(lines[i].trim())) {
+        items.push(`<li>${inlineMdToHtml(lines[i].trim().replace(/^\d+\.\s+/, ""))}</li>`);
+        i++;
+      }
+      out.push(`<ol>${items.join("")}</ol>`);
+      continue;
+    }
+
+    // 일반 문단
+    const pLines = [];
+    while (
+      i < lines.length &&
+      lines[i].trim() &&
+      !/^#{1,4}\s+/.test(lines[i].trim()) &&
+      !lines[i].trim().startsWith(">") &&
+      !/^[-*]\s+/.test(lines[i].trim()) &&
+      !/^\d+\.\s+/.test(lines[i].trim()) &&
+      !/^(-{3,}|\*{3,})$/.test(lines[i].trim()) &&
+      !(lines[i].trim().includes("|") && i + 1 < lines.length && isTableDivider(lines[i + 1]))
+    ) {
+      pLines.push(inlineMdToHtml(lines[i].trim()));
+      i++;
+    }
+    if (pLines.length) {
+      out.push(`<p style="margin:0 0 10px;line-height:1.7;">${pLines.join("<br />")}</p>`);
+    }
+  }
+  return out.join("\n");
+}
+
+async function copyRichDraft(text) {
+  const html = markdownToRichHtml(text);
+  if (navigator.clipboard && window.ClipboardItem) {
+    try {
+      const item = new ClipboardItem({
+        "text/html": new Blob([html], { type: "text/html" }),
+        "text/plain": new Blob([text], { type: "text/plain" }),
+      });
+      await navigator.clipboard.write([item]);
+      return;
+    } catch {
+      // fallback below
+    }
+  }
+  const box = document.createElement("div");
+  box.contentEditable = "true";
+  box.style.position = "fixed";
+  box.style.left = "-9999px";
+  box.style.top = "0";
+  box.style.background = "#fff";
+  box.style.color = "#000";
+  box.innerHTML = html;
+  document.body.appendChild(box);
+  const range = document.createRange();
+  range.selectNodeContents(box);
+  const sel = window.getSelection();
+  sel.removeAllRanges();
+  sel.addRange(range);
+  const ok = document.execCommand("copy");
+  sel.removeAllRanges();
+  box.remove();
+  if (!ok) {
+    await navigator.clipboard.writeText(text);
+  }
+}
+
+function dataUrlToUint8Array(dataUrl) {
+  const comma = dataUrl.indexOf(",");
+  const b64 = comma >= 0 ? dataUrl.slice(comma + 1) : dataUrl;
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+const CRC32_TABLE = (() => {
+  const t = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    t[i] = c >>> 0;
+  }
+  return t;
+})();
+
+function crc32(bytes) {
+  let c = 0xffffffff;
+  for (let i = 0; i < bytes.length; i++) {
+    c = CRC32_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+function buildZipBlob(entries) {
+  const enc = new TextEncoder();
+  const locals = [];
+  const centrals = [];
+  let offset = 0;
+
+  entries.forEach((entry) => {
+    const nameBytes = enc.encode(entry.name);
+    const data = entry.data;
+    const crc = crc32(data);
+
+    const lh = new Uint8Array(30 + nameBytes.length);
+    const lv = new DataView(lh.buffer);
+    lv.setUint32(0, 0x04034b50, true);
+    lv.setUint16(4, 20, true);
+    lv.setUint16(6, 0x0800, true); // UTF-8 filename flag
+    lv.setUint16(8, 0, true); // STORE
+    lv.setUint16(10, 0, true);
+    lv.setUint16(12, 0, true);
+    lv.setUint32(14, crc, true);
+    lv.setUint32(18, data.length, true);
+    lv.setUint32(22, data.length, true);
+    lv.setUint16(26, nameBytes.length, true);
+    lv.setUint16(28, 0, true);
+    lh.set(nameBytes, 30);
+    locals.push(lh, data);
+
+    const ch = new Uint8Array(46 + nameBytes.length);
+    const cv = new DataView(ch.buffer);
+    cv.setUint32(0, 0x02014b50, true);
+    cv.setUint16(4, 20, true);
+    cv.setUint16(6, 20, true);
+    cv.setUint16(8, 0x0800, true);
+    cv.setUint16(10, 0, true);
+    cv.setUint16(12, 0, true);
+    cv.setUint16(14, 0, true);
+    cv.setUint32(16, crc, true);
+    cv.setUint32(20, data.length, true);
+    cv.setUint32(24, data.length, true);
+    cv.setUint16(28, nameBytes.length, true);
+    cv.setUint16(30, 0, true);
+    cv.setUint16(32, 0, true);
+    cv.setUint16(34, 0, true);
+    cv.setUint16(36, 0, true);
+    cv.setUint32(38, 0, true);
+    cv.setUint32(42, offset, true);
+    ch.set(nameBytes, 46);
+    centrals.push(ch);
+
+    offset += lh.length + data.length;
+  });
+
+  const centralSize = centrals.reduce((s, b) => s + b.length, 0);
+  const eocd = new Uint8Array(22);
+  const ev = new DataView(eocd.buffer);
+  ev.setUint32(0, 0x06054b50, true);
+  ev.setUint16(4, 0, true);
+  ev.setUint16(6, 0, true);
+  ev.setUint16(8, entries.length, true);
+  ev.setUint16(10, entries.length, true);
+  ev.setUint32(12, centralSize, true);
+  ev.setUint32(16, offset, true);
+  ev.setUint16(20, 0, true);
+
+  return new Blob([...locals, ...centrals, eocd], { type: "application/zip" });
+}
 
 // 자동 잠금 해제 시도 (세션 유지 시)
 const savedPin = sessionStorage.getItem("pickle_office_pin");
