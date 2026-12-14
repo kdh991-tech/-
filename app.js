@@ -684,12 +684,20 @@ function draftPillColor(status) {
   return "";
 }
 
+function normDraftPlatform(p) {
+  const s = String(p || "").trim().toLowerCase();
+  if (s === "naver" || s === "네이버블로그" || s === "네이버 블로그" || s === "네이버") return "네이버";
+  if (s === "tistory" || s === "티스토리") return "티스토리";
+  if (s === "blogger" || s === "구글블로거" || s === "구글 블로거") return "구글블로거";
+  return p || "기타";
+}
+
 function renderDrafts() {
   const q = $("draft-search").value.trim().toLowerCase();
   const pf = $("draft-platform-filter").value;
   const sf = $("draft-status-filter").value;
   const filtered = cachedDrafts.filter((d) => {
-    if (pf !== "ALL" && d.platform !== pf) return false;
+    if (pf !== "ALL" && normDraftPlatform(d.platform) !== pf) return false;
     if (sf !== "ALL" && d.status !== sf) return false;
     if (!q) return true;
     return [d.title, d.author, d.filename, d.keywords, d.content]
