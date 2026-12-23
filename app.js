@@ -165,6 +165,7 @@ function lockApp() {
   currentRoomKey = null;
   imagesLoaded = false;
   imagesLoading = false;
+  imagesLoadPromise = null;
   cachedImages = [];
   sessionStorage.removeItem("pickle_office_pin");
   $("pin-input").value = "";
@@ -564,36 +565,47 @@ function renderImageCard(img) {
     </div>`;
 }
 
+/** 이미지 로딩 대기용 (초안 카드의 이미지 ZIP 버튼이 로딩 완료를 기다릴 수 있게) */
+let imagesLoadPromise = null;
+
 /**
  * '이미지' 탭 첫 진입 시 images 노드를 한 번만 구독한다.
  * 초기 로딩에서는 호출하지 않으므로 메모·초안 탭은 images 없이 바로 뜬다.
+ * 반환값: 로딩 완료 여부(boolean)로 resolve되는 Promise
  */
 function ensureImagesLoaded() {
-  if (imagesLoaded || imagesLoading) return;
+  if (imagesLoaded) return Promise.resolve(true);
+  if (imagesLoadPromise) return imagesLoadPromise;
   imagesLoading = true;
   renderImages();
-  unsubs.push(
-    onValue(
-      roomRef("images"),
-      (snap) => {
-        const val = snap.val() || {};
-        cachedImages = Object.entries(val)
-          .map(([id, item]) => ({ id, ...item }))
-          .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-        imagesLoaded = true;
-        imagesLoading = false;
-        renderImages();
-      },
-      (err) => {
-        console.error("images load failed", err);
-        imagesLoading = false;
-        const el = $("image-list");
-        if (el) {
-          el.innerHTML = `<div class="card muted">이미지를 불러오지 못했습니다. 탭을 다시 눌러 주세요.</div>`;
+  imagesLoadPromise = new Promise((resolve) => {
+    unsubs.push(
+      onValue(
+        roomRef("images"),
+        (snap) => {
+          const val = snap.val() || {};
+          cachedImages = Object.entries(val)
+            .map(([id, item]) => ({ id, ...item }))
+            .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+          imagesLoaded = true;
+          imagesLoading = false;
+          renderImages();
+          resolve(true);
+        },
+        (err) => {
+          console.error("images load failed", err);
+          imagesLoading = false;
+          imagesLoadPromise = null;
+          const el = $("image-list");
+          if (el) {
+            el.innerHTML = `<div class="card muted">이미지를 불러오지 못했습니다. 탭을 다시 눌러 주세요.</div>`;
+          }
+          resolve(false);
         }
-      }
-    )
-  );
+      )
+    );
+  });
+  return imagesLoadPromise;
 }
 
 function renderImages() {
@@ -787,6 +799,7 @@ function renderDrafts() {
           ${hasContent ? `<button type="button" class="btn-small" data-draft-copy="${d.id}">📋 원문 복사</button>` : ""}
           ${hasContent ? `<button type="button" class="btn-small" data-draft-rich-copy="${d.id}">✨ 서식 복사</button>` : ""}
           ${hasFile ? `<button type="button" class="btn-small" data-draft-download="${d.id}">⬇️ 다운로드</button>` : ""}
+          <button type="button" class="btn-small" data-draft-zip="${d.id}">📦 이미지 ZIP</button>
         </div>
         <div class="item-actions">
           <select class="status-select" data-draft-status="${d.id}">
@@ -1755,6 +1768,59 @@ document.addEventListener("click", async (e) => {
       a.remove();
       if (!d.dataUrl && a.href) setTimeout(() => URL.revokeObjectURL(a.href), 2000);
     }
+  } else if (t.dataset.draftZip) {
+    const d = cachedDrafts.find((item) => item.id === t.dataset.draftZip);
+    if (!d) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const btn = t.closest("[data-draft-zip]") || t;
+    const prevText = btn.textContent;
+    let succeeded = false;
+    btn.disabled = true;
+    btn.textContent = "⏳ 준비 중...";
+    try {
+      // 초안 탭에서는 이미지가 아직 안 불러와졌을 수 있으므로 먼저 로딩을 기다린다
+      const loaded = await ensureImagesLoaded();
+      if (!loaded) {
+        alert("이미지 목록을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.");
+        return;
+      }
+      const { folder, images } = collectDraftImages(d);
+      if (!folder) {
+        alert("이 초안과 연결된 이미지 폴더가 없어요.\n'🖼️ 이미지' 탭에서 사진을 올리거나 폴더 이름을 초안 제목과 맞춰 주세요.");
+        return;
+      }
+      if (!images.length) {
+        alert(`'${folder}' 폴더에 ZIP으로 묶을 이미지가 없어요.`);
+        return;
+      }
+      btn.textContent = "⏳ 압축 중...";
+      // 버튼 문구가 화면에 그려질 시간을 준다
+      await new Promise((r) => setTimeout(r, 30));
+      const entries = images.map((img, idx) => ({
+        name: draftZipEntryName(img, idx),
+        data: dataUrlToUint8Array(img.dataUrl),
+      }));
+      const blob = buildZipBlob(entries);
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = draftZipFileName(d);
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      succeeded = true;
+      btn.textContent = `✅ ZIP 완료! (${entries.length}장)`;
+      setTimeout(() => {
+        btn.textContent = prevText;
+      }, 1800);
+    } catch (err) {
+      console.error("draft zip failed", err);
+      alert("이미지 ZIP 생성 중 오류가 발생했습니다.");
+    } finally {
+      btn.disabled = false;
+      if (!succeeded) btn.textContent = prevText;
+    }
   } else if (t.dataset.draftDel) {
     await remove(roomRef(`drafts/${t.dataset.draftDel}`));
   } else if (t.dataset.fileDel) {
@@ -2034,6 +2100,162 @@ async function copyRichDraft(text) {
   if (!ok) {
     await navigator.clipboard.writeText(text);
   }
+}
+
+// ── 초안 카드 📦 이미지 ZIP ─────────────────────────────────────────────
+/** order 90 이상은 모자이크 전 원본(중복)이라 ZIP에서 제외하는 기존 관례 */
+const RAW_DUPLICATE_ORDER_MIN = 90;
+const ZIP_PLATFORM_SUFFIX_RE = /\s*[\(（]\s*(티스토리|구글\s*블로거|네이버|naver|tistory|blogger)\s*[\)）]\s*$/i;
+
+function normZipKey(str) {
+  return String(str || "")
+    .toLowerCase()
+    .replace(ZIP_PLATFORM_SUFFIX_RE, "")
+    .replace(/[\s\-_·.,:;!?'"“”‘’()\[\]{}|/\\~+&]+/g, "");
+}
+
+function zipFolderTokens(str) {
+  return String(str || "")
+    .toLowerCase()
+    .replace(ZIP_PLATFORM_SUFFIX_RE, "")
+    .split(/[^0-9a-z가-힣]+/)
+    .filter((t) => t.length >= 2);
+}
+
+/** 파일명에서 플랫폼·날짜·확장자를 떼어 같은 주제 형제 초안(네이버/티스토리/구글) 묶음을 찾는 열쇠 */
+function draftTopicSlug(d) {
+  let s = String(d.filename || "")
+    .toLowerCase()
+    .replace(/\.[a-z0-9]+$/, "");
+  s = s.replace(/20\d{6}|\d{8}/g, "");
+  s = s.replace(/(naver|tistory|blogger|en|kr|eng|v\d+|초안|영문블로거|영문|블로그|네이버블로그|티스토리|구글블로거|구글)/g, "");
+  return s.replace(/[^0-9a-z가-힣]+/g, "");
+}
+
+/** 폴더명 하나와 초안 하나의 유사도 (0 = 매칭 안 함) */
+function scoreDraftFolder(draft, folderName) {
+  const hayRaw = [draft.title, draft.filename, draft.keywords].filter(Boolean).join(" ");
+  const hayNorm = normZipKey(hayRaw);
+  const core = normZipKey(folderName);
+  if (core.length >= 3 && hayNorm.includes(core)) return 1;
+  const ft = zipFolderTokens(folderName);
+  if (!ft.length) return 0;
+  const hayTokens = new Set(zipFolderTokens(hayRaw));
+  const hits = ft.filter((t) => hayTokens.has(t) || hayNorm.includes(t));
+  if (hits.length < 2) return 0;
+  const ratio = hits.length / ft.length;
+  if (ratio < 0.6) return 0;
+  // 폴더에 영문 브랜드 토큰(예: MGM)이 있으면 그 중 하나는 반드시 맞아야 한다 (엉뚱한 폴더 매칭 방지)
+  const latin = ft.filter((t) => /[a-z]/.test(t));
+  if (latin.length && !latin.some((t) => hits.includes(t))) return 0;
+  const longest = ft.reduce((a, b) => (b.length > a.length ? b : a), ft[0]);
+  if (!hits.includes(longest) && ratio < 0.75) return 0;
+  return ratio;
+}
+
+/**
+ * 초안 → 이미지 폴더 매칭
+ * 1) 이미지 레코드에 저장된 draftId 직접 연결
+ * 2) 폴더명 ↔ 초안 제목·키워드·파일명 유사도
+ * 3) 같은 주제(파일명 슬러그) 형제 초안이 쓰는 폴더 공유
+ */
+function findDraftImageFolder(draft) {
+  const folderNames = Array.from(
+    new Set(cachedImages.map((img) => String(img.folder || "").trim()).filter(Boolean))
+  );
+  if (!folderNames.length) return null;
+  const map = new Map();
+  cachedImages.forEach((img) => {
+    if (img.draftId && img.folder && !map.has(img.draftId)) map.set(img.draftId, String(img.folder).trim());
+  });
+  cachedDrafts.forEach((d) => {
+    if (map.has(d.id)) return;
+    let best = null;
+    folderNames.forEach((f) => {
+      const sc = scoreDraftFolder(d, f);
+      if (sc > 0 && (!best || sc > best.sc)) best = { f, sc };
+    });
+    if (best) map.set(d.id, best.f);
+  });
+  const slugToFolder = new Map();
+  map.forEach((f, id) => {
+    const d = cachedDrafts.find((x) => x.id === id);
+    const sl = d ? draftTopicSlug(d) : "";
+    if (sl && !slugToFolder.has(sl)) slugToFolder.set(sl, f);
+  });
+  cachedDrafts.forEach((d) => {
+    if (map.has(d.id)) return;
+    const sl = draftTopicSlug(d);
+    if (sl && slugToFolder.has(sl)) map.set(d.id, slugToFolder.get(sl));
+  });
+  return map.get(draft.id) || null;
+}
+
+function isMosaicImage(img) {
+  return /mosaic/i.test(`${img.filename || ""} ${img.name || ""}`) || /모자이크본/.test(`${img.title || ""}`);
+}
+
+/** order 숫자 오름차순 → 동률이면 원본 먼저·모자이크 나중 → createdAt → 파일명 순으로 안정 정렬 */
+function sortDraftZipImages(imgs) {
+  return imgs.slice().sort((a, b) => {
+    const ao = typeof a.order === "number" ? a.order : Infinity;
+    const bo = typeof b.order === "number" ? b.order : Infinity;
+    if (ao !== bo) return ao - bo;
+    const am = isMosaicImage(a) ? 1 : 0;
+    const bm = isMosaicImage(b) ? 1 : 0;
+    if (am !== bm) return am - bm;
+    const ac = Number(a.createdAt || 0);
+    const bc = Number(b.createdAt || 0);
+    if (ac !== bc) return ac - bc;
+    return String(a.filename || a.name || a.id).localeCompare(String(b.filename || b.name || b.id));
+  });
+}
+
+/** 초안에 연결된 폴더와, 그 안에서 ZIP에 넣을 이미지(모자이크 전 원본 order>=90 제외)를 돌려준다 */
+function collectDraftImages(draft) {
+  const folder = findDraftImageFolder(draft);
+  if (!folder) return { folder: null, images: [] };
+  const usable = cachedImages.filter((img) => {
+    if (String(img.folder || "").trim() !== folder) return false;
+    const o = typeof img.order === "number" ? img.order : null;
+    return !(o !== null && o >= RAW_DUPLICATE_ORDER_MIN);
+  });
+  return { folder, images: sortDraftZipImages(usable) };
+}
+
+function dataUrlExtension(dataUrl) {
+  const m = /^data:image\/([a-z0-9.+-]+)/i.exec(String(dataUrl || ""));
+  if (!m) return "jpg";
+  const sub = m[1].toLowerCase();
+  if (sub === "jpeg" || sub === "jpg") return "jpg";
+  if (sub === "svg+xml") return "svg";
+  return sub;
+}
+
+/** 정렬된 순서(index) 기준으로 01_, 02_ … 새 번호를 붙이고 기존 숫자 접두사(07_ 등)는 제거 */
+function draftZipEntryName(img, idx) {
+  const prefix = String(idx + 1).padStart(2, "0") + "_";
+  let raw = String(img.filename || img.name || "").trim().replace(/[\\/:*?"<>|]+/g, "_");
+  let ext = "";
+  const em = raw.match(/\.([a-z0-9]{2,5})$/i);
+  if (em) {
+    ext = em[1].toLowerCase();
+    raw = raw.slice(0, -em[0].length);
+  }
+  raw = raw.replace(/^\d{1,3}[_-]\s*/, "").trim();
+  if (!raw) raw = `image_${img.id || idx + 1}`;
+  if (!ext) ext = dataUrlExtension(img.dataUrl);
+  return `${prefix}${raw}.${ext}`;
+}
+
+function draftZipFileName(draft) {
+  let base = String(draft.title || draft.filename || "초안")
+    .replace(/[\\/:*?"<>|]+/g, "_")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (base.length > 60) base = base.slice(0, 60).trim();
+  if (!base) base = "초안";
+  return `${base}_이미지_순서대로.zip`;
 }
 
 function dataUrlToUint8Array(dataUrl) {
