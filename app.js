@@ -1591,24 +1591,21 @@ document.addEventListener("click", async (e) => {
     e.preventDefault();
     e.stopPropagation();
     const folderName = decodeURIComponent(folderZipBtn.dataset.folderZip || "");
-    const imgs = cachedImages
-      .filter((img) => (img.folder || "").trim() === folderName)
-      .sort((a, b) => {
-        const ao = typeof a.order === "number" ? a.order : 9999;
-        const bo = typeof b.order === "number" ? b.order : 9999;
-        if (ao !== bo) return ao - bo;
-        return (a.createdAt || 0) - (b.createdAt || 0);
-      });
-    if (!imgs.length) return;
+    const imgs = collectFolderZipImages(folderName);
+    if (!imgs.length) {
+      alert(`'${folderName}' 폴더에 ZIP으로 묶을 수 있는 이미지가 없어요.`);
+      return;
+    }
     const prevText = folderZipBtn.textContent;
+    folderZipBtn.disabled = true;
     folderZipBtn.textContent = "⏳ 묶는 중...";
+    let succeeded = false;
     try {
-      const entries = imgs.map((img, idx) => {
-        const rawName = (img.filename || `image_${idx + 1}.jpg`).replace(/[\\/:*?"<>|]/g, "_");
-        const prefix = String(idx + 1).padStart(2, "0") + "_";
-        const name = /^\d{1,3}[_.-]/.test(rawName) ? rawName : prefix + rawName;
-        return { name, data: dataUrlToUint8Array(img.dataUrl) };
-      });
+      await new Promise((r) => setTimeout(r, 30));
+      const entries = imgs.map((img, idx) => ({
+        name: zipEntryName(img, idx),
+        data: dataUrlToUint8Array(img.dataUrl),
+      }));
       const blob = buildZipBlob(entries);
       const safeFolder = (folderName || "images").replace(/[\\/:*?"<>|]/g, "_");
       const a = document.createElement("a");
@@ -1618,14 +1615,17 @@ document.addEventListener("click", async (e) => {
       a.click();
       a.remove();
       setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-      folderZipBtn.textContent = "✅ ZIP 완료!";
+      succeeded = true;
+      folderZipBtn.textContent = `✅ ZIP 완료! (${entries.length}장)`;
       setTimeout(() => {
         folderZipBtn.textContent = prevText;
       }, 1600);
     } catch (err) {
       console.error(err);
-      folderZipBtn.textContent = prevText;
       alert("ZIP 생성 중 오류가 발생했습니다.");
+    } finally {
+      folderZipBtn.disabled = false;
+      if (!succeeded) folderZipBtn.textContent = prevText;
     }
     return;
   }
@@ -1798,7 +1798,7 @@ document.addEventListener("click", async (e) => {
       // 버튼 문구가 화면에 그려질 시간을 준다
       await new Promise((r) => setTimeout(r, 30));
       const entries = images.map((img, idx) => ({
-        name: draftZipEntryName(img, idx),
+        name: zipEntryName(img, idx),
         data: dataUrlToUint8Array(img.dataUrl),
       }));
       const blob = buildZipBlob(entries);
@@ -2195,11 +2195,29 @@ function isMosaicImage(img) {
   return /mosaic/i.test(`${img.filename || ""} ${img.name || ""}`) || /모자이크본/.test(`${img.title || ""}`);
 }
 
+function imageOrderValue(img) {
+  if (typeof img.order === "number" && Number.isFinite(img.order)) return img.order;
+  if (img.order === undefined || img.order === null || img.order === "") return Infinity;
+  const n = Number(img.order);
+  return Number.isFinite(n) ? n : Infinity;
+}
+
+/**
+ * 모자이크 전 원본(업로드용이 아닌 중복) 여부
+ * - 관례 1: order >= 90
+ * - 관례 2: 파일명이 raw_ 로 시작
+ */
+function isRawDuplicateImage(img) {
+  if (imageOrderValue(img) >= RAW_DUPLICATE_ORDER_MIN) return true;
+  const nm = String(img.filename || img.name || "").trim();
+  return /^raw[_-]/i.test(nm);
+}
+
 /** order 숫자 오름차순 → 동률이면 원본 먼저·모자이크 나중 → createdAt → 파일명 순으로 안정 정렬 */
-function sortDraftZipImages(imgs) {
+function sortZipImages(imgs) {
   return imgs.slice().sort((a, b) => {
-    const ao = typeof a.order === "number" ? a.order : Infinity;
-    const bo = typeof b.order === "number" ? b.order : Infinity;
+    const ao = imageOrderValue(a);
+    const bo = imageOrderValue(b);
     if (ao !== bo) return ao - bo;
     const am = isMosaicImage(a) ? 1 : 0;
     const bm = isMosaicImage(b) ? 1 : 0;
@@ -2211,16 +2229,20 @@ function sortDraftZipImages(imgs) {
   });
 }
 
-/** 초안에 연결된 폴더와, 그 안에서 ZIP에 넣을 이미지(모자이크 전 원본 order>=90 제외)를 돌려준다 */
+/** 폴더 하나에서 ZIP에 넣을 이미지만 골라 정렬 (모자이크 전 원본 제외) */
+function collectFolderZipImages(folderName) {
+  const usable = cachedImages.filter((img) => {
+    if (String(img.folder || "").trim() !== folderName) return false;
+    return !isRawDuplicateImage(img);
+  });
+  return sortZipImages(usable);
+}
+
+/** 초안에 연결된 폴더와, 그 안에서 ZIP에 넣을 이미지(모자이크 전 원본 제외)를 돌려준다 */
 function collectDraftImages(draft) {
   const folder = findDraftImageFolder(draft);
   if (!folder) return { folder: null, images: [] };
-  const usable = cachedImages.filter((img) => {
-    if (String(img.folder || "").trim() !== folder) return false;
-    const o = typeof img.order === "number" ? img.order : null;
-    return !(o !== null && o >= RAW_DUPLICATE_ORDER_MIN);
-  });
-  return { folder, images: sortDraftZipImages(usable) };
+  return { folder, images: collectFolderZipImages(folder) };
 }
 
 function dataUrlExtension(dataUrl) {
@@ -2233,16 +2255,17 @@ function dataUrlExtension(dataUrl) {
 }
 
 /** 정렬된 순서(index) 기준으로 01_, 02_ … 새 번호를 붙이고 기존 숫자 접두사(07_ 등)는 제거 */
-function draftZipEntryName(img, idx) {
+function zipEntryName(img, idx) {
   const prefix = String(idx + 1).padStart(2, "0") + "_";
-  let raw = String(img.filename || img.name || "").trim().replace(/[\\/:*?"<>|]+/g, "_");
+  // filename을 쓰는 레코드도 있고 name을 쓰는 레코드도 있어 둘 다 본다 (예: 우메다 01~06은 name)
+  let raw = String(img.filename || img.name || img.title || "").trim().replace(/[\\/:*?"<>|]+/g, "_");
   let ext = "";
   const em = raw.match(/\.([a-z0-9]{2,5})$/i);
   if (em) {
     ext = em[1].toLowerCase();
     raw = raw.slice(0, -em[0].length);
   }
-  raw = raw.replace(/^\d{1,3}[_-]\s*/, "").trim();
+  raw = raw.replace(/^\d+[_-]\s*/, "").trim();
   if (!raw) raw = `image_${img.id || idx + 1}`;
   if (!ext) ext = dataUrlExtension(img.dataUrl);
   return `${prefix}${raw}.${ext}`;
